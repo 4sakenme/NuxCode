@@ -121,6 +121,14 @@ impl ExtHostBridge {
                             {
                                 *wv_url_ref.lock().await = url.to_string();
                                 on_ev(format!("Antigravity Webview Bridge live at {url}"));
+                                let html_bytes = v
+                                    .get("params")
+                                    .and_then(|p| p.get("htmlBytes"))
+                                    .and_then(|b| b.as_u64())
+                                    .unwrap_or(0);
+                                if method == "exthost/webviewReady" && html_bytes > 500 {
+                                    on_ev(format!("__NUXCODE_WEBVIEW_READY__|{url}"));
+                                }
                             }
                         } else if method == "exthost/hubReady" {
                             if let Some(url) = v
@@ -185,6 +193,38 @@ impl ExtHostBridge {
             let _ = stdin.write_all(format!("{req}\n").as_bytes()).await;
             let _ = stdin.flush().await;
         }
+    }
+
+    pub fn write_dock_state(ai_width: i32, ag_height: i32, visible: bool) {
+        let payload = serde_json::json!({
+            "ai_width": ai_width,
+            "ag_height": ag_height,
+            "visible": visible,
+        });
+        let _ = std::fs::write("/tmp/nuxcode_ag_dock.json", payload.to_string());
+    }
+
+    pub fn open_docked_webview(url: &str, ai_width: i32, ag_height: i32) {
+        Self::write_dock_state(ai_width, ag_height, true);
+        let candidates = [
+            PathBuf::from("/home/kuro/Projects/MacStudio/scripts/webview_pane.py"),
+            PathBuf::from("/home/kuro/Documents/NuxCode/scripts/webview_pane.py"),
+            crate::settings::config_dir().join("scripts/webview_pane.py"),
+        ];
+        if let Some(script) = candidates.into_iter().find(|p| p.is_file()) {
+            if std::process::Command::new("python3")
+                .arg(&script)
+                .arg(url)
+                .arg("--dock")
+                .arg(ai_width.to_string())
+                .arg(ag_height.to_string())
+                .spawn()
+                .is_ok()
+            {
+                return;
+            }
+        }
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
 
     pub fn open_webkit_webview(url: &str) {

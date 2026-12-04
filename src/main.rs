@@ -1867,12 +1867,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -1915,7 +1926,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -2206,12 +2223,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -2254,7 +2282,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -2624,12 +2658,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -2672,7 +2717,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -3148,12 +3199,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -3196,7 +3258,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -4187,12 +4255,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -4235,7 +4314,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -4609,12 +4694,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -4657,7 +4753,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -5344,12 +5446,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -5392,7 +5505,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -5681,12 +5800,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -5729,7 +5859,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -6015,12 +6151,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -6063,7 +6210,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -6434,12 +6587,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -6482,7 +6646,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -6956,12 +7126,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -7004,7 +7185,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -7299,12 +7486,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -7347,7 +7545,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -7895,12 +8099,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -7943,7 +8158,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -8231,12 +8452,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -8279,7 +8511,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -8594,12 +8832,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -8642,7 +8891,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -8919,12 +9174,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -8967,7 +9233,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -9244,12 +9516,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -9292,7 +9575,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -9572,12 +9861,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -9620,7 +9920,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -9897,12 +10203,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -9945,7 +10262,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -10231,12 +10554,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -10279,7 +10613,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -10560,12 +10900,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -10608,7 +10959,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -10966,12 +11323,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -11014,7 +11382,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -11296,12 +11670,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -11344,7 +11729,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -11749,12 +12140,23 @@ fn main() -> Result<(), slint::PlatformError> {
                         let s_e = Arc::clone(&st_ev);
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
+                                if let Some(url) = ev.strip_prefix("__NUXCODE_WEBVIEW_READY__|") {
+                                    let ai_w = w.get_ai_width() as i32;
+                                    let ag_h = w.get_ag_pane_height() as i32;
+                                    exthost_bridge::ExtHostBridge::open_docked_webview(url, ai_w, ag_h);
+                                    return;
+                                }
                                 let mut guard = s_e.lock().unwrap();
                                 if ev.contains("[Antigravity]")
                                     || ev.contains("[LAUNCH]")
                                     || ev.contains("[HUB STDOUT]")
                                     || ev.contains("[INSTALL]")
                                     || ev.contains("[exthost]")
+                                    || ev.starts_with("Activating ")
+                                    || ev.starts_with("Registered ")
+                                    || ev.starts_with("Antigravity Webview Bridge")
+                                    || ev.starts_with("✓ Antigravity Live Hub")
+                                    || ev.starts_with("✓ Loaded ")
                                 {
                                     push_output(&w, &mut guard, 1, ev, 0);
                                 } else {
@@ -11797,7 +12199,13 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ai_w = w.get_ai_width() as i32;
+                            let ag_h = w.get_ag_pane_height() as i32;
+                            exthost_bridge::ExtHostBridge::open_docked_webview(&url, ai_w, ag_h);
+                        }
+                    });
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {

@@ -47,6 +47,55 @@ function makeUri(p) {
   };
 }
 
+function makeNonFileUri(scheme, authority, p, query, fragment) {
+  const uriPath = p || "";
+  const q = query || "";
+  const f = fragment || "";
+  const formatStr = () => {
+    let s = `${scheme}://${authority || ""}${uriPath}`;
+    if (q) s += `?${q}`;
+    if (f) s += `#${f}`;
+    return s;
+  };
+  return {
+    scheme,
+    authority: authority || "",
+    path: uriPath,
+    fsPath: uriPath,
+    query: q,
+    fragment: f,
+    with: (c) => makeNonFileUri(
+      c.scheme !== undefined ? c.scheme : scheme,
+      c.authority !== undefined ? c.authority : authority,
+      c.path !== undefined ? c.path : uriPath,
+      c.query !== undefined ? c.query : q,
+      c.fragment !== undefined ? c.fragment : f
+    ),
+    toString: formatStr,
+    toJSON: () => ({ scheme, authority: authority || "", path: uriPath, query: q, fragment: f }),
+  };
+}
+
+function parseUri(raw) {
+  const s = String(raw || "");
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s) && !s.startsWith("file://")) {
+    try {
+      const u = new URL(s);
+      return makeNonFileUri(
+        u.protocol.replace(/:$/, ""),
+        u.host,
+        u.pathname || "",
+        u.search.replace(/^\?/, ""),
+        u.hash.replace(/^#/, "")
+      );
+    } catch {}
+  }
+  if (s.startsWith("file://")) {
+    return makeUri(s.slice("file://".length));
+  }
+  return makeUri(s);
+}
+
 let activeWorkspace = process.env.NUXCODE_WORKSPACE || process.cwd();
 const commands = new Map();
 const webviewProviders = new Map();
@@ -182,8 +231,14 @@ const vscodeShim = {
   Range: class { constructor(s, e) { this.start = s; this.end = e; } },
   Uri: {
     file: makeUri,
-    parse: (s) => makeUri(String(s || "").replace(/^file:\/\//, "")),
-    joinPath: (base, ...segs) => makeUri(path.join(base.fsPath || base.path || "", ...segs)),
+    parse: (s) => parseUri(s),
+    joinPath: (base, ...segs) => {
+      const joined = path.posix.join(base.path || base.fsPath || "", ...segs);
+      if (base && base.scheme && base.scheme !== "file") {
+        return makeNonFileUri(base.scheme, base.authority || "", joined, base.query || "", base.fragment || "");
+      }
+      return makeUri(path.join(base.fsPath || base.path || "", ...segs));
+    },
   },
   env: {
     appName: "NuxCode",
