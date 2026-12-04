@@ -57,6 +57,7 @@ export component EditorPane inherits GlassPanel {
     in property <string> inline-diag-message: "";
     in property <bool> inline-diag-is-error: true;
     in property <string> inline-diag-fix-label: "";
+    in-out property <bool> error-popover-open: false;
     in property <int> focus-seq: 0;
     in property <int> focus-offset: -1;
     changed focus-seq => {
@@ -94,6 +95,8 @@ export component EditorPane inherits GlassPanel {
                 border-width: 1px;
                 border-color: tab.path == root.active-file-path ? Theme.border-color : transparent;
                 background: tab.path == root.active-file-path ? Theme.elevated-bg : Theme.subtle-bg;
+                animate background { duration: 180ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
 
                 HorizontalLayout {
                     padding-left: 8px;
@@ -281,6 +284,7 @@ export component EditorPane inherits GlassPanel {
                     Rectangle {
                         horizontal-stretch: 1;
                         min-width: 640px;
+                        min-height: Math.max(440px, code-input.preferred-height + 48px);
 
                         Text {
                             x: 0px; y: 0px; width: 100%; height: 100%;
@@ -376,6 +380,10 @@ export component EditorPane inherits GlassPanel {
                             capture-key-pressed(event) => {
                                 // Standard VS Code Keyboard Shortcuts
                                 if (event.modifiers.control && !event.modifiers.alt) {
+                                    if (!event.modifiers.shift && (event.text == "a" || event.text == "A")) {
+                                        code-input.select-all();
+                                        return accept;
+                                    }
                                     if (!event.modifiers.shift && (event.text == "s" || event.text == "S")) {
                                         root.save-clicked();
                                         return accept;
@@ -444,6 +452,10 @@ export component EditorPane inherits GlassPanel {
                                     root.completion-accepted(0, code-input.cursor-position-byte-offset);
                                     code-input.focus();
                                     return accept;
+                                } else if (event.text == Key.Tab) {
+                                    root.editor-shortcut("indent-tab", code-input.cursor-position-byte-offset);
+                                    code-input.focus();
+                                    return accept;
                                 }
                                 return reject;
                             }
@@ -457,7 +469,7 @@ export component EditorPane inherits GlassPanel {
                                 font-size: Theme.editor-font-size * 1px;
                                 letter-spacing: 0px;
                                 color: transparent;
-                                selection-background-color: #007AFF66;
+                                selection-background-color: #007AFF88;
                                 selection-foreground-color: transparent;
                                 single-line: false;
                                 wrap: no-wrap;
@@ -479,6 +491,10 @@ export component EditorPane inherits GlassPanel {
                             background: root.inline-diag-is-error ? Theme.error-soft : Theme.warning-soft;
                             border-width: 1px;
                             border-color: root.inline-diag-is-error ? #EF444455 : #F59E0B55;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.error-popover-open = !root.error-popover-open; }
+                            }
                             HorizontalLayout {
                                 padding-left: 8px;
                                 padding-right: 6px;
@@ -495,6 +511,7 @@ export component EditorPane inherits GlassPanel {
                                     y: 3px;
                                     border-radius: 4px;
                                     background: fix-ta.has-hover ? Theme.accent : Theme.elevated-bg;
+                                    animate background { duration: 160ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                                     HorizontalLayout {
                                         padding-left: 6px;
                                         padding-right: 6px;
@@ -509,6 +526,53 @@ export component EditorPane inherits GlassPanel {
                                     fix-ta := TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => {
+                                            root.error-popover-open = false;
+                                            root.inline-fix-clicked();
+                                            code-input.focus();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Xcode Inline Error Detail Popover
+                        if root.inline-diag-line > 0 && root.error-popover-open: Rectangle {
+                            x: Math.max(24px, root.inline-diag-col-start * (Theme.editor-font-size * 0.62 * 1px));
+                            y: root.inline-diag-line * (Theme.editor-font-size * 1.35 * 1px) + 6px;
+                            width: 360px;
+                            height: err-pop-layout.preferred-height;
+                            border-radius: 11px;
+                            border-width: 1px;
+                            border-color: root.inline-diag-is-error ? #EF444466 : #F59E0B66;
+                            background: Theme.popover-bg;
+                            drop-shadow-blur: 20px;
+                            drop-shadow-offset-y: 8px;
+                            drop-shadow-color: #00000038;
+                            z: 35;
+
+                            err-pop-layout := VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Rectangle { width: 8px; height: 8px; y: 4px; border-radius: 4px; background: root.inline-diag-is-error ? Theme.error : Theme.warning; }
+                                    Text { horizontal-stretch: 1; text: "Compiler Diagnostic • Line " + root.inline-diag-line; font-size: 10.5px; font-weight: 700; color: Theme.text-primary; }
+                                    PillButton { label: "Close"; clicked => { root.error-popover-open = false; code-input.focus(); } }
+                                }
+                                Text {
+                                    text: root.inline-diag-message;
+                                    font-family: "JetBrainsMono Nerd Font";
+                                    font-size: 11px;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
+                                }
+                                if root.inline-diag-fix-label != "": HorizontalLayout {
+                                    alignment: end;
+                                    PillButton {
+                                        label: root.inline-diag-fix-label;
+                                        primary: true;
+                                        clicked => {
+                                            root.error-popover-open = false;
                                             root.inline-fix-clicked();
                                             code-input.focus();
                                         }

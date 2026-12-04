@@ -26,7 +26,7 @@ pub fn run_stdio_mcp_server() {
                 "result": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "macstudio-mcp", "version": "0.4.0" }
+                    "serverInfo": { "name": "nuxcode-mcp", "version": "0.6.0" }
                 }
             })),
             "notifications/initialized" => None,
@@ -76,7 +76,9 @@ fn tool_definitions() -> Value {
         { "name": "sim_screenshot", "description": "Capture the iOS Simulator screen to a PNG path", "inputSchema": { "type": "object", "properties": { "output": { "type": "string" } } } },
         { "name": "sim_tap", "description": "Tap coordinates (x, y) on the iOS Simulator", "inputSchema": { "type": "object", "properties": { "x": { "type": "integer" }, "y": { "type": "integer" } }, "required": ["x", "y"] } },
         { "name": "sim_type", "description": "Type text into the focused iOS Simulator field", "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] } },
-        { "name": "get_swiftui_skill", "description": "Get curated SwiftUI Liquid Glass, @Observable, and iOS 18+/26 architecture patterns", "inputSchema": { "type": "object", "properties": { "topic": { "type": "string" } } } }
+        { "name": "get_swiftui_skill", "description": "Get curated SwiftUI Liquid Glass, @Observable, and iOS 18+/26 architecture patterns", "inputSchema": { "type": "object", "properties": { "topic": { "type": "string" } } } },
+        { "name": "skills_list", "description": "List all enabled NuxCode skills (user ~/.config/nuxcode/skills and project .nuxcode/skills)", "inputSchema": { "type": "object", "properties": { "workspace": { "type": "string" } } } },
+        { "name": "skills_read", "description": "Read the full SKILL.md content and helper files of an enabled NuxCode skill", "inputSchema": { "type": "object", "properties": { "name": { "type": "string" }, "workspace": { "type": "string" } }, "required": ["name"] } }
     ])
 }
 
@@ -127,6 +129,27 @@ fn execute_tool(name: &str, args: &Value) -> String {
                  3. Navigation: `NavigationStack` with typed `NavigationPath` and `.navigationDestination(for:)`.\n\
                  4. Cross-platform Linux SwiftPM: keep `Package.swift` with `.library` + `xtool.yml` bundleID and build via `xtool dev`."
             )
+        }
+        "skills_list" => {
+            let ws = args.get("workspace").and_then(|v| v.as_str()).unwrap_or("");
+            let enabled: Vec<Value> = crate::skills::list_skills(ws, 0)
+                .into_iter()
+                .filter(|s| s.enabled)
+                .map(|s| {
+                    json!({
+                        "slug": s.slug,
+                        "name": s.name,
+                        "description": s.description,
+                        "scope": s.scope
+                    })
+                })
+                .collect();
+            serde_json::to_string_pretty(&enabled).unwrap_or_else(|_| "[]".into())
+        }
+        "skills_read" => {
+            let skill_name = args.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let ws = args.get("workspace").and_then(|v| v.as_str()).unwrap_or("");
+            crate::skills::read_enabled_skill(ws, skill_name).unwrap_or_else(|e| format!("Error: {e}"))
         }
         _ => format!("Unknown tool: {name}"),
     }

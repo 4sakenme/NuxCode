@@ -54,6 +54,33 @@ export struct BuildHistoryItem {
     success: bool,
 }
 
+export struct ExtensionItem {
+    id: string,
+    name: string,
+    publisher: string,
+    version: string,
+    description: string,
+    enabled: bool,
+}
+
+export struct OpenVsxItem {
+    id: string,
+    name: string,
+    publisher: string,
+    version: string,
+    description: string,
+    download-url: string,
+}
+
+export struct SkillItem {
+    slug: string,
+    name: string,
+    description: string,
+    scope: string,
+    enabled: bool,
+    path: string,
+}
+
 export component NavigatorPane inherits GlassPanel {
     in property <[FileItem]> files;
     in property <string> active-file-path;
@@ -151,6 +178,32 @@ export component NavigatorPane inherits GlassPanel {
     callback run-tests-clicked;
     callback refresh-metrics-clicked;
 
+    // Split Run & Extensions (Tab 8) Properties & Callbacks
+    in-out property <bool> show-run-menu: false;
+    in property <[ExtensionItem]> extensions;
+    in property <[OpenVsxItem]> openvsx-results;
+    in-out property <string> ext-search-query: "";
+    callback build-export-clicked;
+    callback ext-import-vscode-clicked;
+    callback ext-install-vsix-clicked;
+    callback ext-search-submitted(string);
+    callback ext-install-openvsx(string, string);
+    callback ext-toggle(string);
+    callback ext-uninstall(string);
+
+    // Skills Manager (Tab 9) Properties & Callbacks
+    in property <[SkillItem]> skills;
+    in-out property <int> skills-scope-filter: 0; // 0=All, 1=User, 2=Project
+    in-out property <bool> show-new-skill-row: false;
+    in-out property <string> new-skill-slug: "";
+    in-out property <bool> new-skill-is-project: false;
+    callback skills-filter-changed(int);
+    callback skill-create-submitted(string, bool);
+    callback skill-import-clicked;
+    callback skill-toggle(string);
+    callback skill-edit-clicked(string);
+    callback skill-delete-clicked(string);
+
     VerticalLayout {
         padding: 10px;
         spacing: 8px;
@@ -233,17 +286,42 @@ export component NavigatorPane inherits GlassPanel {
             }
 
             HorizontalLayout {
-                spacing: 6px;
+                spacing: 4px;
                 PillButton {
-                    label: root.is-building ? "Building..." : "Run";
+                    label: root.is-building ? "Running..." : "Run";
                     icon: @image-url("icons/play.svg");
                     has-icon: true;
                     primary: true;
-                    clicked => { root.run-clicked(); }
+                    clicked => {
+                        root.show-run-menu = false;
+                        root.run-clicked();
+                    }
+                }
+                Rectangle {
+                    width: 24px;
+                    height: 28px;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: run-menu-ta.has-hover || root.show-run-menu ? Theme.accent-soft : Theme.elevated-bg;
+                    Text {
+                        text: "▾";
+                        font-size: 11px;
+                        color: run-menu-ta.has-hover || root.show-run-menu ? Theme.accent : Theme.text-primary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    run-menu-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.show-run-menu = !root.show-run-menu; }
+                    }
                 }
                 IconButton {
                     icon: @image-url("icons/stop.svg");
-                    clicked => { root.stop-clicked(); }
+                    clicked => {
+                        root.show-run-menu = false;
+                        root.stop-clicked();
+                    }
                 }
             }
         }
@@ -266,6 +344,8 @@ export component NavigatorPane inherits GlassPanel {
                     @image-url("icons/flask.svg"),
                     @image-url("icons/bug.svg"),
                     @image-url("icons/chart.svg"),
+                    @image-url("icons/lang/package.svg"),
+                    @image-url("icons/sparkles.svg"),
                 ]: Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 6px;
@@ -934,6 +1014,267 @@ export component NavigatorPane inherits GlassPanel {
                             Text { text: bh.success ? "Success" : "Failed"; font-size: 10px; font-weight: 700; color: bh.success ? Theme.success : Theme.error; }
                         }
                         Text { text: bh.timestamp + " • " + bh.duration; font-size: 10px; color: Theme.text-muted; }
+                    }
+                }
+            }
+        }
+
+        // TAB 8: EXTENSIONS (.VSIX / OPEN VSX / VS CODE IMPORT)
+        if root.active-tab == 8: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 7px;
+            alignment: start;
+
+            Text { text: "Extensions (.vsix & Open VSX)"; font-size: 12px; font-weight: 700; color: Theme.text-primary; }
+
+            HorizontalLayout {
+                spacing: 6px;
+                PillButton { horizontal-stretch: 1; label: "Import VS Code"; clicked => { root.ext-import-vscode-clicked(); } }
+                PillButton { horizontal-stretch: 1; label: "Install .vsix..."; primary: true; clicked => { root.ext-install-vsix-clicked(); } }
+            }
+
+            Rectangle {
+                height: 28px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.border-color;
+                background: Theme.elevated-bg;
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px;
+                    TextInput {
+                        text <=> root.ext-search-query;
+                        font-size: 11px;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accepted => { root.ext-search-submitted(self.text); }
+                    }
+                }
+            }
+
+            if root.openvsx-results.length > 0: VerticalLayout {
+                spacing: 4px;
+                Text { text: "Open VSX Results"; font-size: 10px; font-weight: 700; color: Theme.text-muted; }
+                for item in root.openvsx-results: Rectangle {
+                    height: 44px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: Theme.elevated-bg;
+                    HorizontalLayout {
+                        padding: 6px; spacing: 6px;
+                        VerticalLayout {
+                            horizontal-stretch: 1; spacing: 1px; alignment: center;
+                            Text { text: item.name; font-size: 11px; font-weight: 600; color: Theme.text-primary; overflow: elide; }
+                            Text { text: item.publisher + " • v" + item.version; font-size: 9.5px; color: Theme.text-muted; overflow: elide; }
+                        }
+                        PillButton { label: "Get"; primary: true; clicked => { root.ext-install-openvsx(item.download-url, item.id); } }
+                    }
+                }
+            }
+
+            Text { text: "Installed (" + root.extensions.length + ")"; font-size: 10px; font-weight: 700; color: Theme.text-muted; }
+
+            ListView {
+                vertical-stretch: 1;
+                for ext in root.extensions: Rectangle {
+                    height: 46px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: Theme.elevated-bg;
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 6px; spacing: 6px;
+                        VerticalLayout {
+                            horizontal-stretch: 1; spacing: 1px; alignment: center;
+                            Text { text: ext.name; font-size: 11px; font-weight: 600; color: ext.enabled ? Theme.text-primary : Theme.text-muted; overflow: elide; }
+                            Text { text: ext.publisher + " • v" + ext.version; font-size: 9.5px; color: Theme.text-muted; overflow: elide; }
+                        }
+                        PillButton {
+                            label: ext.enabled ? "On" : "Off";
+                            active: ext.enabled;
+                            clicked => { root.ext-toggle(ext.id); }
+                        }
+                        IconButton {
+                            size: 20px;
+                            icon: @image-url("icons/close.svg");
+                            clicked => { root.ext-uninstall(ext.id); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB 9: NUXCODE SKILLS MANAGER (~/.config/nuxcode/skills & .nuxcode/skills)
+        if root.active-tab == 9: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 7px;
+            alignment: start;
+
+            Text { text: "NuxCode Skills"; font-size: 12px; font-weight: 700; color: Theme.text-primary; }
+
+            HorizontalLayout {
+                spacing: 5px;
+                PillButton { horizontal-stretch: 1; label: "+ New Skill"; primary: true; clicked => { root.show-new-skill-row = !root.show-new-skill-row; } }
+                PillButton { horizontal-stretch: 1; label: "Import Skill..."; clicked => { root.skill-import-clicked(); } }
+            }
+
+            if root.show-new-skill-row: Rectangle {
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.accent;
+                background: Theme.elevated-bg;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        PillButton { horizontal-stretch: 1; label: "User"; active: !root.new-skill-is-project; clicked => { root.new-skill-is-project = false; } }
+                        PillButton { horizontal-stretch: 1; label: "Project"; active: root.new-skill-is-project; clicked => { root.new-skill-is-project = true; } }
+                    }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 26px;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: Theme.border-color;
+                            background: Theme.editor-bg;
+                            HorizontalLayout {
+                                padding-left: 6px; padding-right: 6px;
+                                TextInput {
+                                    text <=> root.new-skill-slug;
+                                    font-size: 11px;
+                                    color: Theme.editor-text;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    accepted => {
+                                        root.skill-create-submitted(root.new-skill-slug, root.new-skill-is-project);
+                                        root.new-skill-slug = "";
+                                        root.show-new-skill-row = false;
+                                    }
+                                }
+                            }
+                        }
+                        PillButton {
+                            label: "Create";
+                            primary: true;
+                            clicked => {
+                                root.skill-create-submitted(root.new-skill-slug, root.new-skill-is-project);
+                                root.new-skill-slug = "";
+                                root.show-new-skill-row = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Scope Filter Pills
+            HorizontalLayout {
+                spacing: 4px;
+                for sc[idx] in ["All", "User", "Project"]: PillButton {
+                    horizontal-stretch: 1;
+                    label: sc;
+                    active: root.skills-scope-filter == idx;
+                    clicked => {
+                        root.skills-scope-filter = idx;
+                        root.skills-filter-changed(idx);
+                    }
+                }
+            }
+
+            ListView {
+                vertical-stretch: 1;
+                for sk in root.skills: Rectangle {
+                    height: 62px;
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: sk.enabled ? Theme.border-color : transparent;
+                    background: Theme.elevated-bg;
+
+                    VerticalLayout {
+                        padding: 7px;
+                        spacing: 3px;
+                        alignment: center;
+
+                        HorizontalLayout {
+                            spacing: 5px;
+                            Text { horizontal-stretch: 1; text: sk.name; font-size: 11px; font-weight: 700; color: sk.enabled ? Theme.text-primary : Theme.text-muted; overflow: elide; vertical-alignment: center; }
+                            Rectangle {
+                                height: 16px;
+                                y: 2px;
+                                border-radius: 5px;
+                                background: sk.scope == "Project" ? Theme.accent-soft : Theme.subtle-bg;
+                                HorizontalLayout {
+                                    padding-left: 5px; padding-right: 5px;
+                                    Text { text: sk.scope; font-size: 9px; font-weight: 700; color: sk.scope == "Project" ? Theme.accent : Theme.text-secondary; vertical-alignment: center; }
+                                }
+                            }
+                            PillButton { label: sk.enabled ? "On" : "Off"; active: sk.enabled; clicked => { root.skill-toggle(sk.slug); } }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 5px;
+                            Text { horizontal-stretch: 1; text: sk.description; font-size: 9.5px; color: Theme.text-muted; overflow: elide; vertical-alignment: center; }
+                            PillButton { label: "Edit"; clicked => { root.skill-edit-clicked(sk.path); } }
+                            IconButton { size: 18px; icon: @image-url("icons/close.svg"); clicked => { root.skill-delete-clicked(sk.path); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Split Run Dropdown Popover (Build & Install / Build & Export)
+    if root.show-run-menu: Rectangle {
+        x: parent.width - 178px;
+        y: 44px;
+        width: 168px;
+        height: run-menu-layout.preferred-height;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border-color;
+        background: Theme.popover-bg;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000033;
+        z: 40;
+
+        run-menu-layout := VerticalLayout {
+            padding: 5px;
+            spacing: 2px;
+
+            Rectangle {
+                height: 28px;
+                border-radius: 6px;
+                background: bi-ta.has-hover ? Theme.accent-soft : transparent;
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px;
+                    Text { text: "▶ Build & Install"; font-size: 11.5px; font-weight: 600; color: bi-ta.has-hover ? Theme.accent : Theme.text-primary; vertical-alignment: center; }
+                }
+                bi-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.show-run-menu = false;
+                        root.run-clicked();
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 28px;
+                border-radius: 6px;
+                background: be-ta.has-hover ? Theme.accent-soft : transparent;
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px;
+                    Text { text: "📦 Build & Export"; font-size: 11.5px; font-weight: 600; color: be-ta.has-hover ? Theme.accent : Theme.text-primary; vertical-alignment: center; }
+                }
+                be-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.show-run-menu = false;
+                        root.build-export-clicked();
                     }
                 }
             }

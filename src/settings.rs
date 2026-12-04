@@ -99,9 +99,21 @@ pub fn parse_hex_color(hex: &str) -> Option<(u8, u8, u8)> {
     Some((r, g, b))
 }
 
-fn config_dir() -> PathBuf {
+pub fn config_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/home/kuro".into());
-    PathBuf::from(home).join(".config/macstudio")
+    let new_dir = PathBuf::from(&home).join(".config/nuxcode");
+    let old_dir = PathBuf::from(&home).join(".config/macstudio");
+    let _ = std::fs::create_dir_all(&new_dir);
+    if old_dir.is_dir() {
+        for fname in ["settings.json", "recent.json", "languages.json", "runners.json"] {
+            let src = old_dir.join(fname);
+            let dst = new_dir.join(fname);
+            if src.is_file() && !dst.exists() {
+                let _ = std::fs::copy(&src, &dst);
+            }
+        }
+    }
+    new_dir
 }
 
 pub fn load_settings() -> AppSettings {

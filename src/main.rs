@@ -1,5 +1,6 @@
 mod auth;
 mod builder;
+mod extensions;
 mod git_manager;
 mod liquid_glass_shader;
 mod lsp;
@@ -9,6 +10,7 @@ mod pty_terminal;
 mod runner;
 mod settings;
 mod simulator;
+mod skills;
 mod syntax;
 mod workspace;
 
@@ -127,6 +129,171 @@ fn apply_custom_hex_to_theme(win: &MainWindow, target: i32, hex: &str) {
             _ => {}
         }
     }
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
+    let h = h.rem_euclid(360.0);
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = match h as i32 {
+        0..=59 => (c, x, 0.0),
+        60..=119 => (x, c, 0.0),
+        120..=179 => (0.0, c, x),
+        180..=239 => (0.0, x, c),
+        240..=299 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    (
+        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+fn sync_extensions_model(win: &MainWindow) {
+    let exts = extensions::list_installed_extensions();
+    let items: Vec<ExtensionItem> = exts
+        .into_iter()
+        .map(|e| ExtensionItem {
+            id: e.id.into(),
+            name: e.name.into(),
+            publisher: e.publisher.into(),
+            version: e.version.into(),
+            description: e.description.into(),
+            enabled: e.enabled,
+        })
+        .collect();
+    win.set_extensions(ModelRc::new(Rc::new(VecModel::from(items))));
+}
+
+fn sync_skills_model(win: &MainWindow, workspace: &str, scope_filter: i32) {
+    let list = skills::list_skills(workspace, scope_filter);
+    let items: Vec<SkillItem> = list
+        .into_iter()
+        .map(|s| SkillItem {
+            slug: s.slug.into(),
+            name: s.name.into(),
+            description: s.description.into(),
+            scope: s.scope.into(),
+            enabled: s.enabled,
+            path: s.path.into(),
+        })
+        .collect();
+    win.set_skills(ModelRc::new(Rc::new(VecModel::from(items))));
+}
+
+fn parse_document_symbols(source: &str) -> Vec<(String, String, i32)> {
+    let mut out = Vec::new();
+    for (idx, raw) in source.lines().enumerate() {
+        let trimmed = raw.trim();
+        let line_no = (idx + 1) as i32;
+        let prefixes = [
+            ("struct ", "struct"),
+            ("pub struct ", "struct"),
+            ("class ", "class"),
+            ("enum ", "enum"),
+            ("pub enum ", "enum"),
+            ("protocol ", "protocol"),
+            ("interface ", "interface"),
+            ("export interface ", "interface"),
+            ("func ", "func"),
+            ("fn ", "fn"),
+            ("pub fn ", "fn"),
+            ("pub async fn ", "fn"),
+            ("async fn ", "fn"),
+            ("def ", "def"),
+            ("async def ", "def"),
+            ("function ", "fn"),
+            ("export function ", "fn"),
+            ("component ", "component"),
+            ("export component ", "component"),
+        ];
+        for (p, kind) in prefixes {
+            if let Some(rest) = trimmed.strip_prefix(p) {
+                let sym: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                    .collect();
+                if !sym.is_empty() {
+                    out.push((sym, kind.to_string(), line_no));
+                }
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn populate_palette(win: &MainWindow, guard: &BackendState, mode: i32, query: &str) {
+    let q = query.trim().to_lowercase();
+    let mut items = Vec::new();
+    match mode {
+        0 => {
+            // Quick File Open (Ctrl+P)
+            for f in &guard.files {
+                if f.is_dir {
+                    continue;
+                }
+                if q.is_empty()
+                    || f.name.to_lowercase().contains(&q)
+                    || f.rel_path.to_lowercase().contains(&q)
+                {
+                    items.push(PaletteItem {
+                        id: f.path.clone().into(),
+                        title: f.name.clone().into(),
+                        subtitle: f.rel_path.clone().into(),
+                        badge: "File".into(),
+                    });
+                }
+            }
+        }
+        1 => {
+            // Command Palette (Ctrl+Shift+P)
+            let cmds: &[(&str, &str, &str, &str)] = &[
+                ("run", "Run / Build Active Project", "Execute via Universal Runner or xtool", "▶ Run"),
+                ("export", "Build & Export Release", "Package .ipa or release binary to Exports/", "Export"),
+                ("toggle-sim", "Toggle iPhone Simulator Pane", "Show or hide right Simulator pane", "Sim"),
+                ("toggle-theme", "Toggle Daylight / Obsidian Theme", "Switch Light and Dark Liquid Glass", "Theme"),
+                ("toggle-terminal", "Toggle Bottom Console / Terminal", "Show or hide Build/Terminal/App panel", "Ctrl+J"),
+                ("open-search", "Global Project Search", "Search text across all workspace files", "Ctrl+Shift+F"),
+                ("open-git", "Source Control (Git)", "View git status, diffs, stage & commit", "Ctrl+Shift+G"),
+                ("open-extensions", "Extensions Manager (.vsix / Open VSX)", "Import VS Code or install .vsix", "Ext"),
+                ("open-skills", "NuxCode Skills Manager", "Create, toggle, or edit SKILL.md", "Skills"),
+                ("open-settings", "Open Settings & Custom HEX Colors", "Configure theme, syntax, and MCP", "Settings"),
+                ("new-project", "New Project from Template...", "SwiftUI iOS, Python, C++20, Rust, TS/JS", "Ctrl+Shift+N"),
+            ];
+            for (id, title, sub, badge) in cmds {
+                if q.is_empty()
+                    || title.to_lowercase().contains(&q)
+                    || sub.to_lowercase().contains(&q)
+                {
+                    items.push(PaletteItem {
+                        id: (*id).into(),
+                        title: (*title).into(),
+                        subtitle: (*sub).into(),
+                        badge: (*badge).into(),
+                    });
+                }
+            }
+        }
+        _ => {
+            // Document Symbol Outline (Ctrl+Shift+O)
+            let src = win.get_code_text().to_string();
+            for (sym, kind, line_no) in parse_document_symbols(&src) {
+                if q.is_empty() || sym.to_lowercase().contains(&q) || kind.contains(&q) {
+                    items.push(PaletteItem {
+                        id: line_no.to_string().into(),
+                        title: sym.into(),
+                        subtitle: format!("Line {line_no}").into(),
+                        badge: kind.into(),
+                    });
+                }
+            }
+        }
+    }
+    items.truncate(30);
+    win.set_palette_items(ModelRc::new(Rc::new(VecModel::from(items))));
 }
 
 fn word_prefix_at(source: &str, byte_offset: usize) -> (usize, usize, String) {
@@ -724,6 +891,7 @@ fn load_workspace_into_ui(win: &MainWindow, state: &mut BackendState, path: Stri
     sync_files_model(win, &state.files, "");
     sync_tabs_model(win, &state.tabs);
     sync_recent_model(win, &state.recent);
+    sync_skills_model(win, &state.workspace, win.get_skills_scope_filter());
     update_status_pill(win, state, "Ready");
     push_output(win, state, 3, format!("Opened workspace: {path}"), 0);
     if !is_ios {
@@ -939,6 +1107,8 @@ fn main() -> Result<(), slint::PlatformError> {
         sync_mcp_model(&win, &st.mcp_logs);
         sync_output_model(&win, &st.output_logs, 0, "");
         sync_build_history(&win, &st.build_history);
+        sync_extensions_model(&win);
+        sync_skills_model(&win, &st.workspace, 0);
 
         if !force_welcome {
             if let Some(ws) = ws_env {
@@ -1135,6 +1305,26 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let weak = win.as_weak();
+        win.on_output_copy_all_clicked(move || {
+            if let Some(w) = weak.upgrade() {
+                let text = w.get_output_text().to_string();
+                if let Ok(mut c) = std::process::Command::new("wl-copy")
+                    .stdin(std::process::Stdio::piped())
+                    .spawn()
+                {
+                    if let Some(mut stdin) = c.stdin.take() {
+                        use std::io::Write;
+                        let _ = stdin.write_all(text.as_bytes());
+                    }
+                }
+                w.set_toast_title("Copied Console".into());
+                w.set_toast_msg("Copied console output to clipboard.".into());
+                w.set_show_toast(true);
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
         let st = Arc::clone(&state);
         let pty_c = Arc::clone(&pty);
         let runner_c = Arc::clone(&active_runner);
@@ -1163,62 +1353,27 @@ fn main() -> Result<(), slint::PlatformError> {
                 push_output(&w, &mut guard, 1, echo, 0);
                 w.set_pty_mask_password(false);
             }
-            if pty_c.send_line(&line).is_err() {
-                // No active PTY yet -> run the typed bash command inside a new PTY!
+            if !pty_c.has_session() {
+                let ws_cwd = st.lock().unwrap().workspace.clone();
                 let weak2 = weak.clone();
                 let st2 = Arc::clone(&st);
-                let weak_done = weak.clone();
-                let st_done = Arc::clone(&st);
-                pty_c.spawn_command(
-                    &line,
-                    move |out_line, replace_last| {
-                        let w2 = weak2.clone();
-                        let s2 = Arc::clone(&st2);
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(w) = w2.upgrade() {
-                                let mut guard = s2.lock().unwrap();
-                                let lower = out_line.to_lowercase();
-                                if lower.contains("password")
-                                    || lower.contains("[sudo]")
-                                    || lower.contains("passphrase")
-                                    || lower.contains("pin:")
-                                {
-                                    w.set_pty_mask_password(true);
-                                }
-                                if let Some(pct) = extract_progress_pct(&out_line) {
-                                    w.set_pty_progress_pct(pct);
-                                    w.set_pty_progress_text(out_line.clone().into());
-                                } else if out_line.contains("Downloading ") {
-                                    w.set_pty_progress_text(out_line.clone().into());
-                                    if w.get_pty_progress_pct() < 0.0 {
-                                        w.set_pty_progress_pct(0.05);
-                                    }
-                                }
-                                let lvl = classify_terminal_level(&out_line);
-                                push_or_replace_output(&w, &mut guard, 1, out_line, lvl, replace_last);
+                pty_c.start_interactive_shell(&ws_cwd, move |out_line, replace_last| {
+                    let w2 = weak2.clone();
+                    let s2 = Arc::clone(&st2);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = w2.upgrade() {
+                            let mut guard = s2.lock().unwrap();
+                            let lower = out_line.to_lowercase();
+                            if lower.contains("password") || lower.contains("[sudo]") {
+                                w.set_pty_mask_password(true);
                             }
-                        });
-                    },
-                    move |ok| {
-                        let w2 = weak_done.clone();
-                        let s2 = Arc::clone(&st_done);
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(w) = w2.upgrade() {
-                                w.set_pty_progress_text("".into());
-                                w.set_pty_progress_pct(-1.0);
-                                let mut guard = s2.lock().unwrap();
-                                push_output(
-                                    &w,
-                                    &mut guard,
-                                    1,
-                                    if ok { "Command completed.".into() } else { "Command exited with error.".into() },
-                                    if ok { 3 } else { 2 },
-                                );
-                            }
-                        });
-                    },
-                );
+                            let lvl = classify_terminal_level(&out_line);
+                            push_or_replace_output(&w, &mut guard, 1, out_line, lvl, replace_last);
+                        }
+                    });
+                });
             }
+            let _ = pty_c.send_line(&line);
         });
     }
 
@@ -1266,6 +1421,27 @@ fn main() -> Result<(), slint::PlatformError> {
                 if !hex_s.is_empty() {
                     apply_custom_hex_to_theme(&w, target, &hex_s);
                 }
+                settings::save_settings(&guard.settings);
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_apply_hsv_color(move |target, h, s, v| {
+            let (r, g, b) = hsv_to_rgb(h, s, v);
+            let hex_s = format!("#{r:02X}{g:02X}{b:02X}");
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                match target {
+                    0 => guard.settings.syntax_keyword_hex = hex_s.clone(),
+                    1 => guard.settings.syntax_type_hex = hex_s.clone(),
+                    2 => guard.settings.syntax_string_hex = hex_s.clone(),
+                    3 => guard.settings.syntax_func_hex = hex_s.clone(),
+                    4 => guard.settings.syntax_comment_hex = hex_s.clone(),
+                    _ => {}
+                }
+                apply_custom_hex_to_theme(&w, target, &hex_s);
                 settings::save_settings(&guard.settings);
             }
         });
@@ -1338,6 +1514,27 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_apply_hsv_color(move |target, h, s, v| {
+            let (r, g, b) = hsv_to_rgb(h, s, v);
+            let hex_s = format!("#{r:02X}{g:02X}{b:02X}");
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                match target {
+                    0 => guard.settings.syntax_keyword_hex = hex_s.clone(),
+                    1 => guard.settings.syntax_type_hex = hex_s.clone(),
+                    2 => guard.settings.syntax_string_hex = hex_s.clone(),
+                    3 => guard.settings.syntax_func_hex = hex_s.clone(),
+                    4 => guard.settings.syntax_comment_hex = hex_s.clone(),
+                    _ => {}
+                }
+                apply_custom_hex_to_theme(&w, target, &hex_s);
+                settings::save_settings(&guard.settings);
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
         let rt_c = Arc::clone(&rt);
         win.on_copy_mcp_json_clicked(move || {
             let json = r#"{
@@ -1366,6 +1563,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -1400,6 +1707,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
 
@@ -1513,6 +1930,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -1732,6 +2259,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -2014,6 +2651,12 @@ fn main() -> Result<(), slint::PlatformError> {
                         guard.undo_stack.push((cur_txt.clone(), off as i32));
                         next_state = Some((redo_txt, redo_off, false));
                     }
+                }
+                "indent-tab" => {
+                    let spaces = " ".repeat(guard.settings.tab_size.clamp(2, 8) as usize);
+                    let new_txt = format!("{}{}{}", &cur_txt[..off], spaces, &cur_txt[off..]);
+                    let new_cur = (off + spaces.len()) as i32;
+                    next_state = Some((new_txt, new_cur, true));
                 }
                 "toggle-comment" => {
                     let indent_len = current_line
@@ -2420,6 +3063,545 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        win.on_build_export_clicked(move || {
+            let (ws, active) = {
+                let guard = st.lock().unwrap();
+                (guard.workspace.clone(), guard.active_file_path.clone())
+            };
+            if let Some(w) = weak.upgrade() {
+                w.set_is_building(true);
+                w.set_show_output(true);
+                w.set_output_channel(0);
+                let mut guard = st.lock().unwrap();
+                push_output(&w, &mut guard, 0, format!("📦 Building & exporting release artifact in {ws}..."), 4);
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            rt_c.spawn(async move {
+                let res = builder::run_build_and_export(ws, active).await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        w.set_is_building(false);
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(dir) => {
+                                push_output(&w, &mut guard, 0, format!("✓ Exported to {dir}"), 3);
+                                w.set_toast_title("Export Ready".into());
+                                w.set_toast_msg(dir.into());
+                            }
+                            Err(e) => {
+                                push_output(&w, &mut guard, 0, format!("✗ Export failed: {e}"), 2);
+                                w.set_toast_title("Export Failed".into());
+                                w.set_toast_msg(e.into());
+                            }
+                        }
+                        w.set_show_toast(true);
+                    }
+                });
+            });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
+    // Extensions Manager (.vsix / Open VSX / VS Code import)
+    {
+        let weak = win.as_weak();
+        win.on_ext_import_vscode_clicked(move || {
+            if let Some(w) = weak.upgrade() {
+                match extensions::import_from_vscode() {
+                    Ok(n) => {
+                        sync_extensions_model(&w);
+                        w.set_toast_title("VS Code Import".into());
+                        w.set_toast_msg(format!("Imported {n} extensions from ~/.vscode/extensions").into());
+                    }
+                    Err(e) => {
+                        w.set_toast_title("Import Failed".into());
+                        w.set_toast_msg(e.into());
+                    }
+                }
+                w.set_show_toast(true);
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        win.on_ext_install_vsix_clicked(move || {
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let picked = rfd::AsyncFileDialog::new()
+                    .set_title("Install .vsix Extension")
+                    .add_filter("VS Code Extension", &["vsix"])
+                    .pick_file()
+                    .await
+                    .map(|h| h.path().to_string_lossy().to_string());
+                if let Some(path) = picked {
+                    let res = extensions::install_vsix(&path);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            match res {
+                                Ok(msg) => {
+                                    sync_extensions_model(&w);
+                                    w.set_toast_title("Extension Installed".into());
+                                    w.set_toast_msg(msg.into());
+                                }
+                                Err(e) => {
+                                    w.set_toast_title("VSIX Install Failed".into());
+                                    w.set_toast_msg(e.into());
+                                }
+                            }
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        win.on_ext_search_submitted(move |q| {
+            let query = q.to_string();
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                if let Ok(results) = extensions::search_openvsx(query).await {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let items: Vec<OpenVsxItem> = results
+                                .into_iter()
+                                .map(|r| OpenVsxItem {
+                                    id: r.id.into(),
+                                    name: r.name.into(),
+                                    publisher: r.publisher.into(),
+                                    version: r.version.into(),
+                                    description: r.description.into(),
+                                    download_url: r.download_url.into(),
+                                })
+                                .collect();
+                            w.set_openvsx_results(ModelRc::new(Rc::new(VecModel::from(items))));
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        win.on_ext_install_openvsx(move |url, id| {
+            let url_s = url.to_string();
+            let id_s = id.to_string();
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let res = extensions::install_from_openvsx(url_s, id_s).await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        match res {
+                            Ok(msg) => {
+                                sync_extensions_model(&w);
+                                w.set_toast_title("Open VSX Installed".into());
+                                w.set_toast_msg(msg.into());
+                            }
+                            Err(e) => {
+                                w.set_toast_title("Install Failed".into());
+                                w.set_toast_msg(e.into());
+                            }
+                        }
+                        w.set_show_toast(true);
+                    }
+                });
+            });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        win.on_ext_toggle(move |id| {
+            extensions::toggle_extension(id.as_str());
+            if let Some(w) = weak.upgrade() {
+                sync_extensions_model(&w);
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        win.on_ext_uninstall(move |id| {
+            let _ = extensions::uninstall_extension(id.as_str());
+            if let Some(w) = weak.upgrade() {
+                sync_extensions_model(&w);
+            }
+        });
+    }
+    // Self-Contained NuxCode Skills Manager (~/.config/nuxcode/skills & .nuxcode/skills)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_skills_filter_changed(move |f| {
+            if let Some(w) = weak.upgrade() {
+                let ws = st.lock().unwrap().workspace.clone();
+                sync_skills_model(&w, &ws, f);
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_skill_toggle(move |slug| {
+            skills::toggle_skill(slug.as_str());
+            if let Some(w) = weak.upgrade() {
+                let ws = st.lock().unwrap().workspace.clone();
+                let f = w.get_skills_scope_filter();
+                sync_skills_model(&w, &ws, f);
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_skill_delete_clicked(move |path| {
+            let _ = skills::delete_skill(path.as_str());
+            if let Some(w) = weak.upgrade() {
+                let ws = st.lock().unwrap().workspace.clone();
+                let f = w.get_skills_scope_filter();
+                sync_skills_model(&w, &ws, f);
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_skill_edit_clicked(move |path| {
+            let p_str = path.to_string();
+            if let Ok(content) = std::fs::read_to_string(&p_str) {
+                if let Some(w) = weak.upgrade() {
+                    let mut guard = st.lock().unwrap();
+                    let p = std::path::Path::new(&p_str);
+                    let slug = p
+                        .parent()
+                        .and_then(|d| d.file_name())
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("skill");
+                    let tab_name = format!("{slug}/SKILL.md");
+                    guard.active_file_path = p_str.clone();
+                    if !guard.tabs.iter().any(|t| t.path == p_str) {
+                        guard.tabs.push(TabData {
+                            name: tab_name.clone(),
+                            path: p_str.clone(),
+                            rel_path: tab_name.clone(),
+                            dirty: false,
+                            kind: 16,
+                            content: content.clone(),
+                        });
+                    }
+                    sync_tabs_model(&w, &guard.tabs);
+                    w.set_active_file_path(p_str.into());
+                    w.set_active_rel_path(tab_name.clone().into());
+                    w.set_jump_path(format!("NuxCode Skills > {tab_name}").into());
+                    w.set_code_text(content.clone().into());
+                    sync_highlighted_lines(&w, &content);
+                }
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_skill_create_submitted(move |slug, is_proj| {
+            if let Some(w) = weak.upgrade() {
+                let ws = st.lock().unwrap().workspace.clone();
+                match skills::create_skill(&ws, slug.as_str(), is_proj) {
+                    Ok(skill_md) => {
+                        let f = w.get_skills_scope_filter();
+                        sync_skills_model(&w, &ws, f);
+                        if let Ok(content) = std::fs::read_to_string(&skill_md) {
+                            let mut guard = st.lock().unwrap();
+                            let tab_name = format!("{}/SKILL.md", slug.trim());
+                            guard.active_file_path = skill_md.clone();
+                            guard.tabs.push(TabData {
+                                name: tab_name.clone(),
+                                path: skill_md.clone(),
+                                rel_path: tab_name.clone(),
+                                dirty: false,
+                                kind: 16,
+                                content: content.clone(),
+                            });
+                            sync_tabs_model(&w, &guard.tabs);
+                            w.set_active_file_path(skill_md.into());
+                            w.set_active_rel_path(tab_name.clone().into());
+                            w.set_jump_path(format!("NuxCode Skills > {tab_name}").into());
+                            w.set_code_text(content.clone().into());
+                            sync_highlighted_lines(&w, &content);
+                        }
+                        w.set_toast_title("Skill Created".into());
+                        w.set_toast_msg(slug);
+                    }
+                    Err(e) => {
+                        w.set_toast_title("Create Skill Failed".into());
+                        w.set_toast_msg(e.into());
+                    }
+                }
+                w.set_show_toast(true);
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        win.on_skill_import_clicked(move || {
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            rt_c.spawn(async move {
+                let picked = rfd::AsyncFileDialog::new()
+                    .set_title("Import NuxCode Skill Folder (containing SKILL.md)")
+                    .pick_folder()
+                    .await
+                    .map(|h| h.path().to_string_lossy().to_string());
+                if let Some(dir) = picked {
+                    let res = skills::import_skill_folder(&dir);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            let ws = st2.lock().unwrap().workspace.clone();
+                            let f = w.get_skills_scope_filter();
+                            match res {
+                                Ok(msg) => {
+                                    sync_skills_model(&w, &ws, f);
+                                    w.set_toast_title("Skill Imported".into());
+                                    w.set_toast_msg(msg.into());
+                                }
+                                Err(e) => {
+                                    w.set_toast_title("Import Failed".into());
+                                    w.set_toast_msg(e.into());
+                                }
+                            }
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
 
     // Device changed & Simulator controls (In-App PTY setup — NO popup terminal!)
     {
@@ -2683,6 +3865,116 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -2715,6 +4007,116 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
 
     // Apple ID, 2FA & Auto-Download Darwin SDK
     {
@@ -2742,6 +4144,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -2856,6 +4368,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -3075,6 +4697,116 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
     {
         let weak = win.as_weak();
         let rt_c = Arc::clone(&rt);
@@ -3111,6 +4843,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -3404,6 +5246,116 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
     git_action!(on_git_init_clicked, git_manager::init_repo);
     git_action!(on_git_push_clicked, git_manager::git_push);
     git_action!(on_git_pull_clicked, git_manager::git_pull);
@@ -3433,6 +5385,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -3493,6 +5555,116 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -3513,6 +5685,116 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -3531,6 +5813,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -3556,6 +5948,116 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -3574,6 +6076,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -3605,6 +6217,116 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -3627,6 +6349,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -3730,6 +6562,116 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -3753,6 +6695,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
     {
@@ -3901,6 +6953,116 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_opened(move |mode| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, "");
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_query_changed(move |mode, q| {
+            if let Some(w) = weak.upgrade() {
+                let guard = st.lock().unwrap();
+                populate_palette(&w, &guard, mode, q.as_str());
+            }
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_palette_item_picked(move |mode, id| {
+            let id_s = id.to_string();
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            match mode {
+                0 => {
+                    // Open picked file
+                    if let Ok(content) = std::fs::read_to_string(&id_s) {
+                        let mut guard = st.lock().unwrap();
+                        let p = std::path::Path::new(&id_s);
+                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                        let rel = guard
+                            .files
+                            .iter()
+                            .find(|f| f.path == id_s)
+                            .map(|f| f.rel_path.clone())
+                            .unwrap_or_else(|| name.clone());
+                        guard.active_file_path = id_s.clone();
+                        if !guard.tabs.iter().any(|t| t.path == id_s) {
+                            guard.tabs.push(TabData {
+                                name: name.clone(),
+                                path: id_s.clone(),
+                                rel_path: rel.clone(),
+                                dirty: false,
+                                kind: file_kind(&name, false),
+                                content: content.clone(),
+                            });
+                        }
+                        sync_tabs_model(&w, &guard.tabs);
+                        w.set_active_file_path(id_s.into());
+                        w.set_active_rel_path(rel.clone().into());
+                        w.set_jump_path(format!("{} > {}", project_name(&guard.workspace), rel.replace('/', " > ")).into());
+                        sync_breadcrumbs(&w, &guard.workspace, &rel);
+                        w.set_code_text(content.clone().into());
+                        sync_highlighted_lines(&w, &content);
+                        w.invoke_focus_editor_at(0);
+                    }
+                }
+                1 => match id_s.as_str() {
+                    "run" => w.invoke_run_clicked(),
+                    "export" => w.invoke_build_export_clicked(),
+                    "toggle-sim" => w.set_show_sim(!w.get_show_sim()),
+                    "toggle-theme" => {
+                        let cur = w.get_theme_preset();
+                        w.set_theme_preset(if cur == 0 { 1 } else { 0 });
+                        w.invoke_settings_changed();
+                    }
+                    "toggle-terminal" => w.set_show_output(!w.get_show_output()),
+                    "open-search" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(3);
+                    }
+                    "open-git" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(1);
+                    }
+                    "open-extensions" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(8);
+                    }
+                    "open-skills" => {
+                        w.set_show_nav(true);
+                        w.set_active_nav_tab(9);
+                    }
+                    "open-settings" => w.set_show_settings_modal(true),
+                    "new-project" => w.set_show_new_proj_modal(true),
+                    _ => {}
+                },
+                _ => {
+                    // Jump to symbol line
+                    if let Ok(target_line) = id_s.parse::<usize>() {
+                        let src = w.get_code_text().to_string();
+                        let mut byte_off = 0usize;
+                        for (i, line) in src.split('\n').enumerate() {
+                            if i + 1 == target_line {
+                                break;
+                            }
+                            byte_off += line.len() + 1;
+                        }
+                        w.invoke_focus_editor_at(byte_off.min(src.len()) as i32);
+                    }
+                }
+            }
         });
     }
 

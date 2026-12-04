@@ -34,6 +34,7 @@ export component OutputPanel inherits GlassPanel {
     }
 
     callback channel-changed(int);
+    callback copy-all-clicked;
     callback clear-clicked;
     callback close-clicked;
     callback pty-send-input(string);
@@ -58,6 +59,7 @@ export component OutputPanel inherits GlassPanel {
 
             Rectangle { horizontal-stretch: 1; }
 
+            PillButton { label: "Copy All"; clicked => { root.copy-all-clicked(); } }
             PillButton { label: "Clear"; clicked => { root.clear-clicked(); } }
             PillButton { label: "Hide"; clicked => { root.close-clicked(); } }
         }
@@ -87,6 +89,10 @@ export component OutputPanel inherits GlassPanel {
                             log-view.copy();
                             return accept;
                         }
+                        if (event.modifiers.control && !event.modifiers.shift && (event.text == "a" || event.text == "A")) {
+                            log-view.select-all();
+                            return accept;
+                        }
                         return reject;
                     }
 
@@ -103,8 +109,8 @@ export component OutputPanel inherits GlassPanel {
                             font-family: "JetBrainsMono Nerd Font";
                             font-size: root.active-channel == 1 ? 11.5px : 11px;
                             color: root.active-channel == 1 ? #E6EDF3 : Theme.editor-text;
-                            selection-background-color: #007AFF55;
-                            selection-foreground-color: root.active-channel == 1 ? #FFFFFF : Theme.editor-text;
+                            selection-background-color: #007AFF66;
+                            selection-foreground-color: root.active-channel == 1 ? #F5F5F7 : #1D1D1F;
                             text: root.output-text;
                         }
                     }

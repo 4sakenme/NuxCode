@@ -2,7 +2,8 @@ import { ListView, Palette, ScrollView } from "std-widgets.slint";
 import { Theme, GlassPanel, PillButton, IconButton } from "theme.slint";
 import {
     NavigatorPane, FileItem, GitChangeItem, BookmarkItem,
-    SearchResultItem, IssueItem, TestCaseItem, BuildHistoryItem
+    SearchResultItem, IssueItem, TestCaseItem, BuildHistoryItem,
+    ExtensionItem, OpenVsxItem, SkillItem
 } from "navigator.slint";
 import { EditorPane, EditorTab, BreadcrumbSegment, SiblingEntry, CompletionEntry } from "editor.slint";
 import { SimulatorPane } from "simulator.slint";
@@ -12,6 +13,13 @@ import { SettingsModal } from "settings_modal.slint";
 
 export struct McpLogItem {
     text: string,
+}
+
+export struct PaletteItem {
+    id: string,
+    title: string,
+    subtitle: string,
+    badge: string,
 }
 
 export component MainWindow inherits Window {
@@ -155,6 +163,17 @@ export component MainWindow inherits Window {
     in property <float> pty-progress-pct: -1.0;
     in property <[OutputLine]> output-lines;
     in property <string> output-text: "";
+    in property <[ExtensionItem]> extensions;
+    in property <[OpenVsxItem]> openvsx-results;
+    in-out property <string> ext-search-query: "";
+    in property <[SkillItem]> skills;
+    in-out property <int> skills-scope-filter: 0;
+    in-out property <bool> show-palette: false;
+    in-out property <int> palette-mode: 0; // 0=Quick Open, 1=Commands, 2=Symbols
+    in-out property <string> palette-query: "";
+    in-out property <int> palette-selected: 0;
+    in property <[PaletteItem]> palette-items;
+    in property <bool> toast-is-error: false;
 
     // Simulator
     in-out property <int> device-index: 1;
@@ -263,11 +282,29 @@ export component MainWindow inherits Window {
     callback code-edited(string, int);
     callback save-clicked;
     callback apply-hex-color(int, string);
+    callback apply-hsv-color(int, float, float, float);
     callback breadcrumb-clicked(string, length);
     callback sibling-picked(string);
     callback completion-accepted(int, int);
     callback inline-fix-clicked;
     callback editor-shortcut(string, int);
+    callback output-copy-all-clicked;
+    callback build-export-clicked;
+    callback ext-import-vscode-clicked;
+    callback ext-install-vsix-clicked;
+    callback ext-search-submitted(string);
+    callback ext-install-openvsx(string, string);
+    callback ext-toggle(string);
+    callback ext-uninstall(string);
+    callback skills-filter-changed(int);
+    callback skill-create-submitted(string, bool);
+    callback skill-import-clicked;
+    callback skill-toggle(string);
+    callback skill-edit-clicked(string);
+    callback skill-delete-clicked(string);
+    callback palette-opened(int);
+    callback palette-query-changed(int, string);
+    callback palette-item-picked(int, string);
 
     public function focus-editor-at(offset: int) {
         root.editor-focus-offset = offset;
@@ -314,6 +351,73 @@ export component MainWindow inherits Window {
         source: root.custom-wallpaper;
         image-fit: cover;
     }
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
 
     VerticalLayout {
         padding: 10px;
@@ -601,6 +705,24 @@ export component MainWindow inherits Window {
                 scan-issues-clicked => { root.scan-issues-clicked(); }
                 run-tests-clicked => { root.run-tests-clicked(); }
                 refresh-metrics-clicked => { root.refresh-metrics-clicked(); }
+                extensions: root.extensions;
+                openvsx-results: root.openvsx-results;
+                ext-search-query <=> root.ext-search-query;
+                build-export-clicked => { root.build-export-clicked(); }
+                ext-import-vscode-clicked => { root.ext-import-vscode-clicked(); }
+                ext-install-vsix-clicked => { root.ext-install-vsix-clicked(); }
+                ext-search-submitted(q) => { root.ext-search-submitted(q); }
+                ext-install-openvsx(u, id) => { root.ext-install-openvsx(u, id); }
+                ext-toggle(id) => { root.ext-toggle(id); }
+                ext-uninstall(id) => { root.ext-uninstall(id); }
+                skills: root.skills;
+                skills-scope-filter <=> root.skills-scope-filter;
+                skills-filter-changed(f) => { root.skills-filter-changed(f); }
+                skill-create-submitted(slug, is-proj) => { root.skill-create-submitted(slug, is-proj); }
+                skill-import-clicked => { root.skill-import-clicked(); }
+                skill-toggle(slug) => { root.skill-toggle(slug); }
+                skill-edit-clicked(p) => { root.skill-edit-clicked(p); }
+                skill-delete-clicked(p) => { root.skill-delete-clicked(p); }
             }
 
             if root.show-nav: Rectangle {
@@ -617,7 +739,74 @@ export component MainWindow inherits Window {
             }
 
             // Center Column: Editor + Collapsible Bottom Output & Embedded PTY
-            VerticalLayout {
+            FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 0px;
 
@@ -689,6 +878,7 @@ export component MainWindow inherits Window {
                     lines: root.output-lines;
                     output-text: root.output-text;
                     channel-changed(ch) => { root.output-channel-changed(ch); }
+                    copy-all-clicked => { root.output-copy-all-clicked(); }
                     clear-clicked => { root.output-clear-clicked(); }
                     close-clicked => { root.show-output = false; }
                     pty-send-input(txt) => { root.pty-send-input(txt); }
@@ -745,7 +935,74 @@ export component MainWindow inherits Window {
             if root.show-ai: GlassPanel {
                 width: root.ai-width;
 
-                VerticalLayout {
+                FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                     padding: 10px;
                     spacing: 8px;
 
@@ -767,7 +1024,74 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    VerticalLayout {
+                    FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                         spacing: 5px;
                         HorizontalLayout {
                             spacing: 5px;
@@ -822,28 +1146,183 @@ export component MainWindow inherits Window {
             }
         }
     }
+    }
 
-    // Floating Toast Pill
+    // Xcode Floating Bezel HUD (Centered macOS Spring Toast)
     if root.show-toast: Rectangle {
-        x: parent.width - self.width - 18px;
-        y: 62px;
-        width: 330px;
-        height: 36px;
-        border-radius: 18px;
+        x: (parent.width - self.width) / 2;
+        y: 66px;
+        width: 340px;
+        height: 48px;
+        border-radius: 16px;
         border-width: 1px;
-        border-color: Theme.border-color;
-        background: Theme.elevated-bg;
-        drop-shadow-blur: 14px;
-        drop-shadow-color: #00000028;
+        border-color: root.toast-is-error ? #EF444466 : Theme.border-color;
+        background: Theme.popover-bg;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: #00000038;
+        animate y { duration: 180ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+        animate opacity { duration: 180ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
 
         HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 10px;
-            spacing: 8px;
-            Rectangle { width: 8px; height: 8px; y: 14px; border-radius: 4px; background: Theme.accent; }
-            Text { text: root.toast-title; font-size: 11.5px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
-            Text { horizontal-stretch: 1; text: root.toast-msg; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
-            IconButton { size: 20px; icon: @image-url("icons/close.svg"); clicked => { root.show-toast = false; } }
+            padding-left: 14px;
+            padding-right: 12px;
+            spacing: 10px;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                y: 12px;
+                border-radius: 12px;
+                background: root.toast-is-error ? Theme.error-soft : Theme.success-soft;
+                Text {
+                    text: root.toast-is-error ? "✕" : "✓";
+                    font-size: 12px;
+                    font-weight: 800;
+                    color: root.toast-is-error ? Theme.error : Theme.success;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 1px;
+                Text { text: root.toast-title; font-size: 12px; font-weight: 700; color: Theme.text-primary; overflow: elide; }
+                Text { text: root.toast-msg; font-size: 10.5px; color: Theme.text-secondary; overflow: elide; }
+            }
+            IconButton { size: 20px; y: 14px; icon: @image-url("icons/close.svg"); clicked => { root.show-toast = false; } }
+        }
+    }
+
+    // Spotlight Command Palette (Ctrl+Shift+P), Quick File Open (Ctrl+P) & Symbol Outline (Ctrl+Shift+O)
+    if root.show-palette: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #080C1466;
+        z: 50;
+        TouchArea { clicked => { root.show-palette = false; } }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 78px;
+            width: 560px;
+            height: Math.min(420px, pal-layout.preferred-height);
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: Theme.border-color;
+            background: Theme.popover-bg;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 14px;
+            drop-shadow-color: #00000048;
+            animate y { duration: 180ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+            pal-layout := VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    for mode-lbl[midx] in ["Quick Open (Ctrl+P)", "Commands (Ctrl+Shift+P)", "Symbols (Ctrl+Shift+O)"]: PillButton {
+                        label: mode-lbl;
+                        active: root.palette-mode == midx;
+                        clicked => {
+                            root.palette-mode = midx;
+                            root.palette-selected = 0;
+                            root.palette-opened(midx);
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 36px;
+                    border-radius: 10px;
+                    border-width: 1.5px;
+                    border-color: Theme.accent;
+                    background: Theme.editor-bg;
+
+                    FocusScope {
+                        width: 100%;
+                        height: 100%;
+                        capture-key-pressed(ev) => {
+                            if (ev.text == Key.Escape) {
+                                root.show-palette = false;
+                                return accept;
+                            }
+                            if (ev.text == Key.DownArrow && root.palette-items.length > 0) {
+                                root.palette-selected = Math.min(root.palette-items.length - 1, root.palette-selected + 1);
+                                return accept;
+                            }
+                            if (ev.text == Key.UpArrow && root.palette-items.length > 0) {
+                                root.palette-selected = Math.max(0, root.palette-selected - 1);
+                                return accept;
+                            }
+                            if (ev.text == Key.Return && root.palette-items.length > 0) {
+                                root.show-palette = false;
+                                root.palette-item-picked(root.palette-mode, root.palette-items[root.palette-selected].id);
+                                return accept;
+                            }
+                            return reject;
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            TextInput {
+                                text <=> root.palette-query;
+                                font-size: 13px;
+                                color: Theme.editor-text;
+                                vertical-alignment: center;
+                                single-line: true;
+                                edited => {
+                                    root.palette-selected = 0;
+                                    root.palette-query-changed(root.palette-mode, self.text);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ListView {
+                    height: Math.min(280px, Math.max(44px, root.palette-items.length * 38px));
+                    for item[idx] in root.palette-items: Rectangle {
+                        height: 36px;
+                        border-radius: 8px;
+                        background: idx == root.palette-selected || pi-ta.has-hover ? Theme.accent-soft : transparent;
+                        animate background { duration: 120ms; }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 1px;
+                                Text { text: item.title; font-size: 12px; font-weight: 600; color: idx == root.palette-selected ? Theme.accent : Theme.text-primary; overflow: elide; }
+                                if item.subtitle != "": Text { text: item.subtitle; font-size: 10px; color: Theme.text-muted; overflow: elide; }
+                            }
+                            if item.badge != "": Rectangle {
+                                height: 18px;
+                                y: 9px;
+                                border-radius: 5px;
+                                background: Theme.elevated-bg;
+                                border-width: 1px;
+                                border-color: Theme.border-color;
+                                HorizontalLayout {
+                                    padding-left: 6px; padding-right: 6px;
+                                    Text { text: item.badge; font-size: 9.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                        pi-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.show-palette = false;
+                                root.palette-item-picked(root.palette-mode, item.id);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -855,6 +1334,7 @@ export component MainWindow inherits Window {
         close-clicked => { root.show-settings-modal = false; }
         settings-changed => { root.settings-changed(); }
         apply-hex-color(target, hex) => { root.apply-hex-color(target, hex); }
+        apply-hsv-color(target, h, s, v) => { root.apply-hsv-color(target, h, s, v); }
         choose-wallpaper-clicked => { root.choose-wallpaper-clicked(); }
         clear-wallpaper-clicked => { root.clear-wallpaper-clicked(); }
         copy-mcp-json-clicked => { root.copy-mcp-json-clicked(); }
@@ -874,7 +1354,74 @@ export component MainWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
 
-            VerticalLayout {
+            FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                 padding: 20px;
                 spacing: 10px;
                 alignment: start;
@@ -886,7 +1433,74 @@ export component MainWindow inherits Window {
                         width: 38px;
                         height: 38px;
                     }
-                    VerticalLayout {
+                    FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 2px;
                         Text { text: "Apple Developer Account"; font-size: 16px; font-weight: 700; color: Theme.text-primary; }
@@ -906,7 +1520,74 @@ export component MainWindow inherits Window {
                         border-width: 1px;
                         border-color: root.auth-logged-in ? Theme.success : Theme.border-color;
                         background: Theme.elevated-bg;
-                        VerticalLayout {
+                        FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                             padding: 10px;
                             spacing: 4px;
                             HorizontalLayout {
@@ -959,7 +1640,74 @@ export component MainWindow inherits Window {
                         border-width: 1px;
                         border-color: root.sdk-installed ? Theme.success : Theme.border-color;
                         background: root.sdk-installed ? Theme.success-soft : Theme.elevated-bg;
-                        VerticalLayout {
+                        FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                             padding: 10px;
                             spacing: 4px;
                             Text { text: "DARWIN SWIFT SDK"; font-size: 9.5px; font-weight: 700; color: Theme.text-muted; }
@@ -981,7 +1729,74 @@ export component MainWindow inherits Window {
                     border-color: Theme.accent;
                     background: Theme.accent-soft;
 
-                    VerticalLayout {
+                    FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                         padding: 10px;
                         spacing: 7px;
                         HorizontalLayout {
@@ -1183,7 +1998,74 @@ export component MainWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
 
-            VerticalLayout {
+            FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                 padding: 18px;
                 spacing: 10px;
                 alignment: start;
@@ -1258,7 +2140,74 @@ export component MainWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
 
-            VerticalLayout {
+            FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                 padding: 18px;
                 spacing: 10px;
                 alignment: start;
@@ -1420,7 +2369,74 @@ export component MainWindow inherits Window {
             width: 235px;
             height: 325px;
 
-            VerticalLayout {
+            FocusScope {
+        width: 100%;
+        height: 100%;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.show-palette) {
+                    root.show-palette = false;
+                    return accept;
+                }
+                if (root.show-app-menu) {
+                    root.show-app-menu = false;
+                    return accept;
+                }
+                if (root.show-ctx-menu) {
+                    root.show-ctx-menu = false;
+                    return accept;
+                }
+            }
+            if (event.modifiers.control && !event.modifiers.alt) {
+                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 1;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
+                    root.palette-mode = 0;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(0);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
+                    root.palette-mode = 2;
+                    root.palette-query = "";
+                    root.palette-selected = 0;
+                    root.show-palette = true;
+                    root.palette-opened(2);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 3;
+                    root.nav-tab-changed(3);
+                    return accept;
+                }
+                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
+                    root.show-nav = true;
+                    root.active-nav-tab = 1;
+                    root.nav-tab-changed(1);
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
+                    root.show-nav = !root.show-nav;
+                    return accept;
+                }
+                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
+                    root.show-output = !root.show-output;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+    VerticalLayout {
                 padding: 6px;
                 spacing: 2px;
                 alignment: start;

@@ -16,13 +16,18 @@ pub async fn run_xtool_build(workspace: String) -> BuildResult {
 
     match out {
         Ok(o) => {
-            let log = format!(
+            let raw_log = format!(
                 "{}\n{}",
                 String::from_utf8_lossy(&o.stdout),
                 String::from_utf8_lossy(&o.stderr)
-            )
-            .trim()
-            .to_string();
+            );
+            let log = raw_log
+                .lines()
+                .filter(|l| !l.contains("libxml2.so.2: no version information available"))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim()
+                .to_string();
 
             let artifact = find_built_app(&workspace);
             BuildResult {
@@ -49,6 +54,68 @@ fn find_built_app(workspace: &str) -> Option<String> {
         }
     }
     None
+}
+
+pub async fn run_build_and_export(workspace: String, active_file: String) -> Result<String, String> {
+    let exports_dir = std::path::Path::new(&workspace).join("Exports");
+    std::fs::create_dir_all(&exports_dir).map_err(|e| e.to_string())?;
+
+    if crate::runner::is_ios_project(&workspace) {
+        let res = run_xtool_build(workspace.clone()).await;
+        if !res.success {
+            return Err(res.log);
+        }
+        if let Some(art) = res.artifact_path {
+            let src = std::path::Path::new(&art);
+            let name = src.file_name().and_then(|n| n.to_str()).unwrap_or("App.ipa");
+            let dst = exports_dir.join(name);
+            let _ = std::fs::copy(src, &dst);
+        }
+    } else if std::path::Path::new(&workspace).join("Cargo.toml").is_file() {
+        let out = Command::new("cargo")
+            .args(["build", "--release"])
+            .current_dir(&workspace)
+            .output()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        let rel_dir = std::path::Path::new(&workspace).join("target/release");
+        if let Ok(rd) = std::fs::read_dir(&rel_dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_file() && p.extension().is_none() {
+                    if let Some(n) = p.file_name() {
+                        let _ = std::fs::copy(&p, exports_dir.join(n));
+                    }
+                }
+            }
+        }
+    } else if active_file.ends_with(".cpp") || active_file.ends_with(".cc") {
+        let stem = std::path::Path::new(&active_file)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("app");
+        let dst = exports_dir.join(stem);
+        let out = Command::new("g++")
+            .args(["-std=c++20", "-O3", &active_file, "-o", &dst.to_string_lossy()])
+            .current_dir(&workspace)
+            .output()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+    } else if !active_file.is_empty() {
+        let src = std::path::Path::new(&active_file);
+        if let Some(n) = src.file_name() {
+            let _ = std::fs::copy(src, exports_dir.join(n));
+        }
+    }
+
+    let _ = std::process::Command::new("xdg-open").arg(&exports_dir).spawn();
+    Ok(exports_dir.to_string_lossy().to_string())
 }
 
 pub fn grab_firefox_apple_cookies() -> Result<String, String> {

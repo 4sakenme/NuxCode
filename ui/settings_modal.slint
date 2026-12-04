@@ -57,15 +57,19 @@ export struct McpServerItem {
 export component SettingsModal inherits Rectangle {
     in-out property <int> category: 0; // 0=Appearance, 1=Editor, 2=MCP Server
     in property <string> wallpaper-path;
-    in property <string> mcp-json-snippet: "{\n  \"mcpServers\": {\n    \"macstudio\": {\n      \"command\": \"/home/kuro/.local/bin/macstudio\",\n      \"args\": [\"--mcp\"]\n    }\n  }\n}";
+    in property <string> mcp-json-snippet: "{\n  \"mcpServers\": {\n    \"nuxcode\": {\n      \"command\": \"/home/kuro/.local/bin/nuxcode\",\n      \"args\": [\"--mcp\"]\n    }\n  }\n}";
     in property <string> mcp-test-status: "Ready — 10 tools (xtool, agent-sim, SwiftUI skills)";
 
     in-out property <int> custom-color-target: 0; // 0=Keyword, 1=Type, 2=String, 3=Func, 4=Comment
     in-out property <string> custom-hex-input: "#EC4899";
+    in-out property <float> hsv-h: 330.0;
+    in-out property <float> hsv-s: 0.70;
+    in-out property <float> hsv-v: 0.93;
 
     callback close-clicked;
     callback settings-changed;
     callback apply-hex-color(int, string);
+    callback apply-hsv-color(int, float, float, float);
     callback choose-wallpaper-clicked;
     callback clear-wallpaper-clicked;
     callback copy-mcp-json-clicked;
@@ -198,8 +202,11 @@ export component SettingsModal inherits Rectangle {
                     }
                 }
 
-                // Category 1: Roblox-Studio-style Code Editor & Syntax Colors
-                if root.category == 1: VerticalLayout {
+                // Category 1: Scrollable Code Editor & Syntax Colors + 2D HSV Spectrum
+                if root.category == 1: ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                    padding-right: 8px;
                     spacing: 7px;
                     alignment: start;
 
@@ -378,6 +385,85 @@ export component SettingsModal inherits Rectangle {
                             primary: true;
                             clicked => { root.apply-hex-color(root.custom-color-target, root.custom-hex-input); }
                         }
+                    }
+
+                    // Interactive 2D HSV Saturation/Brightness Pad + Rainbow Hue Slider
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 210px;
+                            height: 84px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border-color;
+                            clip: true;
+                            background: @linear-gradient(90deg, #FFFFFF 0%, #FF0080 100%);
+
+                            Rectangle {
+                                width: 100%;
+                                height: 100%;
+                                background: @linear-gradient(180deg, transparent 0%, #000000 100%);
+                            }
+
+                            Rectangle {
+                                x: root.hsv-s * parent.width - 5px;
+                                y: (1.0 - root.hsv-v) * parent.height - 5px;
+                                width: 10px;
+                                height: 10px;
+                                border-radius: 5px;
+                                border-width: 2px;
+                                border-color: #FFFFFF;
+                                background: transparent;
+                            }
+
+                            sv-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                pointer-event(ev) => {
+                                    if (ev.kind == PointerEventKind.down || self.pressed) {
+                                        root.hsv-s = Math.max(0.0, Math.min(1.0, self.mouse-x / self.width));
+                                        root.hsv-v = Math.max(0.0, Math.min(1.0, 1.0 - (self.mouse-y / self.height)));
+                                        root.apply-hsv-color(root.custom-color-target, root.hsv-h, root.hsv-s, root.hsv-v);
+                                    }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            alignment: center;
+                            Text { text: "Hue Spectrum (" + Math.round(root.hsv-h) + "°)"; font-size: 10.5px; font-weight: 600; color: Theme.text-secondary; }
+                            Rectangle {
+                                height: 16px;
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Theme.border-color;
+                                background: @linear-gradient(90deg, #FF0000 0%, #FFFF00 17%, #00FF00 33%, #00FFFF 50%, #0000FF 67%, #FF00FF 83%, #FF0000 100%);
+                                Rectangle {
+                                    x: (root.hsv-h / 360.0) * (parent.width - 10px);
+                                    y: 1px;
+                                    width: 10px;
+                                    height: 14px;
+                                    border-radius: 5px;
+                                    border-width: 2px;
+                                    border-color: #FFFFFF;
+                                    background: #00000044;
+                                }
+                                hue-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    pointer-event(ev) => {
+                                        if (ev.kind == PointerEventKind.down || self.pressed) {
+                                            root.hsv-h = Math.max(0.0, Math.min(360.0, (self.mouse-x / self.width) * 360.0));
+                                            root.apply-hsv-color(root.custom-color-target, root.hsv-h, root.hsv-s, root.hsv-v);
+                                        }
+                                    }
+                                }
+                            }
+                            Text { text: "Drag pad or hue bar to live-tune syntax colors"; font-size: 10px; color: Theme.text-muted; }
+                        }
+                    }
                     }
                 }
 

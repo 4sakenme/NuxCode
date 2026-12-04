@@ -152,6 +152,72 @@ impl PtyTerminal {
         w.flush().map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    pub fn has_session(&self) -> bool {
+        self.writer.lock().unwrap().is_some()
+    }
+
+    pub fn start_interactive_shell<F>(&self, cwd: &str, on_line: F)
+    where
+        F: Fn(String, bool) + Send + Sync + 'static,
+    {
+        if self.has_session() {
+            return;
+        }
+        let pty_system = native_pty_system();
+        let Ok(pair) = pty_system.openpty(PtySize {
+            rows: 24,
+            cols: 110,
+            pixel_width: 0,
+            pixel_height: 0,
+        }) else {
+            return;
+        };
+
+        let mut cmd = CommandBuilder::new("bash");
+        cmd.args(["--norc", "-i"]);
+        if !cwd.is_empty() && std::path::Path::new(cwd).is_dir() {
+            cmd.cwd(cwd);
+        }
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("PS1", "nuxcode$ ");
+
+        let Ok(mut child) = pair.slave.spawn_command(cmd) else {
+            return;
+        };
+        drop(pair.slave);
+
+        if let Ok(w) = pair.master.take_writer() {
+            *self.writer.lock().unwrap() = Some(w);
+        }
+
+        let Ok(mut reader) = pair.master.try_clone_reader() else {
+            return;
+        };
+        let writer_ref = Arc::clone(&self.writer);
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            let mut pending = String::new();
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let chunk = strip_ansi(&String::from_utf8_lossy(&buf[..n]));
+                        pending.push_str(&chunk);
+                        while let Some(nl) = pending.find('\n') {
+                            let line = pending[..nl].trim_end_matches('\r').to_string();
+                            pending.drain(..=nl);
+                            if !line.trim().is_empty() {
+                                on_line(line, false);
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = child.wait();
+            *writer_ref.lock().unwrap() = None;
+        });
+    }
 }
 
 fn strip_ansi(s: &str) -> String {

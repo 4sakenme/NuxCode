@@ -7,8 +7,7 @@ use tokio::process::{ChildStdin, Command};
 use tokio::sync::Mutex;
 
 fn runners_config_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/kuro".into());
-    PathBuf::from(home).join(".config/macstudio/runners.json")
+    crate::settings::config_dir().join("runners.json")
 }
 
 pub fn ensure_runners_config() -> BTreeMap<String, String> {

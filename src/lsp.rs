@@ -40,8 +40,7 @@ pub struct LanguageServerSpec {
 }
 
 fn languages_config_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/home/kuro".into());
-    PathBuf::from(home).join(".config/macstudio/languages.json")
+    crate::settings::config_dir().join("languages.json")
 }
 
 pub fn ensure_languages_config() -> BTreeMap<String, LanguageServerSpec> {
