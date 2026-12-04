@@ -69,6 +69,7 @@ export struct OpenVsxItem {
     publisher: string,
     version: string,
     description: string,
+    downloads: string,
     download-url: string,
 }
 
@@ -183,6 +184,7 @@ export component NavigatorPane inherits GlassPanel {
     in property <[ExtensionItem]> extensions;
     in property <[OpenVsxItem]> openvsx-results;
     in-out property <string> ext-search-query: "";
+    callback run-code-runner-clicked;
     callback build-export-clicked;
     callback ext-import-vscode-clicked;
     callback ext-install-vsix-clicked;
@@ -623,7 +625,6 @@ export component NavigatorPane inherits GlassPanel {
         if root.active-tab == 1: VerticalLayout {
             vertical-stretch: 1;
             spacing: 7px;
-            alignment: start;
 
             HorizontalLayout {
                 spacing: 5px;
@@ -842,7 +843,6 @@ export component NavigatorPane inherits GlassPanel {
         if root.active-tab == 2: VerticalLayout {
             vertical-stretch: 1;
             spacing: 7px;
-            alignment: start;
 
             HorizontalLayout {
                 spacing: 6px;
@@ -877,7 +877,6 @@ export component NavigatorPane inherits GlassPanel {
         if root.active-tab == 3: VerticalLayout {
             vertical-stretch: 1;
             spacing: 6px;
-            alignment: start;
 
             Rectangle {
                 height: 28px; border-radius: 8px; border-width: 1px; border-color: Theme.border-color; background: Theme.elevated-bg;
@@ -922,7 +921,6 @@ export component NavigatorPane inherits GlassPanel {
         if root.active-tab == 4: VerticalLayout {
             vertical-stretch: 1;
             spacing: 7px;
-            alignment: start;
 
             HorizontalLayout {
                 spacing: 6px;
@@ -948,7 +946,6 @@ export component NavigatorPane inherits GlassPanel {
         if root.active-tab == 5: VerticalLayout {
             vertical-stretch: 1;
             spacing: 7px;
-            alignment: start;
 
             HorizontalLayout {
                 spacing: 6px;
@@ -999,7 +996,6 @@ export component NavigatorPane inherits GlassPanel {
         if root.active-tab == 7: VerticalLayout {
             vertical-stretch: 1;
             spacing: 7px;
-            alignment: start;
 
             Text { text: "Build & Deploy History"; font-size: 12px; font-weight: 700; color: Theme.text-primary; }
             ListView {
@@ -1023,14 +1019,12 @@ export component NavigatorPane inherits GlassPanel {
         if root.active-tab == 8: VerticalLayout {
             vertical-stretch: 1;
             spacing: 7px;
-            alignment: start;
-
-            Text { text: "Extensions (.vsix & Open VSX)"; font-size: 12px; font-weight: 700; color: Theme.text-primary; }
 
             HorizontalLayout {
-                spacing: 6px;
-                PillButton { horizontal-stretch: 1; label: "Import VS Code"; clicked => { root.ext-import-vscode-clicked(); } }
-                PillButton { horizontal-stretch: 1; label: "Install .vsix..."; primary: true; clicked => { root.ext-install-vsix-clicked(); } }
+                spacing: 5px;
+                Text { horizontal-stretch: 1; text: "Extensions"; font-size: 12px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+                PillButton { label: ".vsix"; clicked => { root.ext-install-vsix-clicked(); } }
+                PillButton { label: "⋯ Import"; clicked => { root.ext-import-vscode-clicked(); } }
             }
 
             Rectangle {
@@ -1039,6 +1033,16 @@ export component NavigatorPane inherits GlassPanel {
                 border-width: 1px;
                 border-color: Theme.border-color;
                 background: Theme.elevated-bg;
+                if root.ext-search-query == "": Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: 100%;
+                    text: "Search Open VSX Marketplace...";
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
                 HorizontalLayout {
                     padding-left: 8px; padding-right: 8px;
                     TextInput {
@@ -1047,33 +1051,39 @@ export component NavigatorPane inherits GlassPanel {
                         color: Theme.text-primary;
                         vertical-alignment: center;
                         single-line: true;
+                        edited => { root.ext-search-submitted(self.text); }
                         accepted => { root.ext-search-submitted(self.text); }
                     }
                 }
             }
 
             if root.openvsx-results.length > 0: VerticalLayout {
+                vertical-stretch: 1;
                 spacing: 4px;
-                Text { text: "Open VSX Results"; font-size: 10px; font-weight: 700; color: Theme.text-muted; }
-                for item in root.openvsx-results: Rectangle {
-                    height: 44px;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: Theme.border-color;
-                    background: Theme.elevated-bg;
-                    HorizontalLayout {
-                        padding: 6px; spacing: 6px;
-                        VerticalLayout {
-                            horizontal-stretch: 1; spacing: 1px; alignment: center;
-                            Text { text: item.name; font-size: 11px; font-weight: 600; color: Theme.text-primary; overflow: elide; }
-                            Text { text: item.publisher + " • v" + item.version; font-size: 9.5px; color: Theme.text-muted; overflow: elide; }
+                Text { text: "ONLINE MARKETPLACE (" + root.openvsx-results.length + ")"; font-size: 9.5px; font-weight: 700; color: Theme.accent; }
+                ListView {
+                    vertical-stretch: 1;
+                    for item in root.openvsx-results: Rectangle {
+                        height: 56px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        background: Theme.elevated-bg;
+                        HorizontalLayout {
+                            padding: 6px; spacing: 6px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; spacing: 1px; alignment: center;
+                                Text { text: item.name; font-size: 11px; font-weight: 700; color: Theme.text-primary; overflow: elide; }
+                                Text { text: item.publisher + " • v" + item.version + " • ↓ " + item.downloads; font-size: 9px; color: Theme.accent; overflow: elide; }
+                                Text { text: item.description; font-size: 9.5px; color: Theme.text-muted; overflow: elide; }
+                            }
+                            PillButton { y: 8px; label: "Install"; primary: true; clicked => { root.ext-install-openvsx(item.download-url, item.id); } }
                         }
-                        PillButton { label: "Get"; primary: true; clicked => { root.ext-install-openvsx(item.download-url, item.id); } }
                     }
                 }
             }
 
-            Text { text: "Installed (" + root.extensions.length + ")"; font-size: 10px; font-weight: 700; color: Theme.text-muted; }
+            Text { text: "INSTALLED (" + root.extensions.length + ")"; font-size: 9.5px; font-weight: 700; color: Theme.text-muted; }
 
             ListView {
                 vertical-stretch: 1;
@@ -1109,7 +1119,6 @@ export component NavigatorPane inherits GlassPanel {
         if root.active-tab == 9: VerticalLayout {
             vertical-stretch: 1;
             spacing: 7px;
-            alignment: start;
 
             Text { text: "NuxCode Skills"; font-size: 12px; font-weight: 700; color: Theme.text-primary; }
 
@@ -1248,10 +1257,27 @@ export component NavigatorPane inherits GlassPanel {
             Rectangle {
                 height: 28px;
                 border-radius: 6px;
+                background: rc-ta.has-hover ? Theme.accent-soft : transparent;
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px;
+                    Text { text: "▶ Run (Code Runner)"; font-size: 11.5px; font-weight: 600; color: rc-ta.has-hover ? Theme.accent : Theme.text-primary; vertical-alignment: center; }
+                }
+                rc-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.show-run-menu = false;
+                        root.run-code-runner-clicked();
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 28px;
+                border-radius: 6px;
                 background: bi-ta.has-hover ? Theme.accent-soft : transparent;
                 HorizontalLayout {
                     padding-left: 8px; padding-right: 8px;
-                    Text { text: "▶ Build & Install"; font-size: 11.5px; font-weight: 600; color: bi-ta.has-hover ? Theme.accent : Theme.text-primary; vertical-alignment: center; }
+                    Text { text: "📲 Build & Install"; font-size: 11.5px; font-weight: 600; color: bi-ta.has-hover ? Theme.accent : Theme.text-primary; vertical-alignment: center; }
                 }
                 bi-ta := TouchArea {
                     mouse-cursor: pointer;

@@ -1,5 +1,6 @@
 mod auth;
 mod builder;
+mod exthost_bridge;
 mod extensions;
 mod git_manager;
 mod liquid_glass_shader;
@@ -90,6 +91,7 @@ struct BackendState {
     inline_fix_to: String,
     undo_stack: Vec<(String, i32)>,
     redo_stack: Vec<(String, i32)>,
+    ag_logs: Vec<String>,
 }
 
 fn sync_breadcrumbs(win: &MainWindow, workspace: &str, rel_path: &str) {
@@ -165,6 +167,57 @@ fn sync_extensions_model(win: &MainWindow) {
         })
         .collect();
     win.set_extensions(ModelRc::new(Rc::new(VecModel::from(items))));
+}
+
+fn compute_selection_rects(source: &str, anchor: i32, focus: i32) -> Vec<SelectionRect> {
+    if anchor == focus {
+        return Vec::new();
+    }
+    let len = source.len();
+    let mut start = anchor.min(focus).max(0) as usize;
+    let mut end = anchor.max(focus).max(0) as usize;
+    start = start.min(len);
+    end = end.min(len);
+    while start > 0 && !source.is_char_boundary(start) {
+        start -= 1;
+    }
+    while end < len && !source.is_char_boundary(end) {
+        end += 1;
+    }
+    if start >= end {
+        return Vec::new();
+    }
+
+    let mut rects = Vec::new();
+    let mut byte_pos = 0usize;
+    for (line_idx, line) in source.split('\n').enumerate() {
+        let line_start = byte_pos;
+        let line_end = byte_pos + line.len();
+        if end > line_start && start <= line_end {
+            let sel_s = start.max(line_start) - line_start;
+            let sel_e = end.min(line_end) - line_start;
+            let start_col = line[..sel_s.min(line.len())].chars().count() as i32;
+            let col_len = line[sel_s.min(line.len())..sel_e.min(line.len())]
+                .chars()
+                .count()
+                .max(1) as i32;
+            rects.push(SelectionRect {
+                line: line_idx as i32,
+                start_col,
+                col_len,
+            });
+        }
+        byte_pos = line_end + 1;
+        if byte_pos > end {
+            break;
+        }
+    }
+    rects
+}
+
+fn sync_ag_model(win: &MainWindow, logs: &[String]) {
+    let items: Vec<McpLogItem> = logs.iter().map(|t| McpLogItem { text: t.clone().into() }).collect();
+    win.set_ag_logs(ModelRc::new(Rc::new(VecModel::from(items))));
 }
 
 fn sync_skills_model(win: &MainWindow, workspace: &str, scope_filter: i32) {
@@ -868,6 +921,27 @@ fn load_workspace_into_ui(win: &MainWindow, state: &mut BackendState, path: Stri
             sync_breadcrumbs(win, &state.workspace, &first.rel_path);
             win.set_code_text(content.clone().into());
             sync_highlighted_lines(win, &content);
+            if let Ok(sel_spec) = std::env::var("MACSTUDIO_DEMO_SELECT") {
+                let parts: Vec<usize> = sel_spec.split(':').filter_map(|p| p.parse().ok()).collect();
+                if parts.len() == 2 && parts[0] >= 1 && parts[1] >= parts[0] {
+                    let mut s_off = 0usize;
+                    let mut e_off = content.len();
+                    let mut pos = 0usize;
+                    for (idx, line) in content.split('\n').enumerate() {
+                        let ln = idx + 1;
+                        if ln == parts[0] {
+                            s_off = pos;
+                        }
+                        if ln == parts[1] {
+                            e_off = pos + line.len();
+                            break;
+                        }
+                        pos += line.len() + 1;
+                    }
+                    let rects = compute_selection_rects(&content, s_off as i32, e_off as i32);
+                    win.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+                }
+            }
         }
     }
 
@@ -948,6 +1022,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let auth_session = Arc::new(auth::AuthSession::new());
     let pty = Arc::new(pty_terminal::PtyTerminal::new());
     let active_runner = Arc::new(runner::ActiveRunner::new());
+    let exthost = Arc::new(exthost_bridge::ExtHostBridge::new());
     let _ = lsp::ensure_languages_config();
     let _ = runner::ensure_runners_config();
 
@@ -1099,6 +1174,9 @@ fn main() -> Result<(), slint::PlatformError> {
         inline_fix_to: String::new(),
         undo_stack: Vec::new(),
         redo_stack: Vec::new(),
+        ag_logs: vec![
+            "Click 'Connect' to boot google.google-antigravity (v1.14.0) inside NuxCode Extension Host.".into(),
+        ],
     }));
 
     {
@@ -1109,6 +1187,7 @@ fn main() -> Result<(), slint::PlatformError> {
         sync_build_history(&win, &st.build_history);
         sync_extensions_model(&win);
         sync_skills_model(&win, &st.workspace, 0);
+        sync_ag_model(&win, &st.ag_logs);
 
         if !force_welcome {
             if let Some(ws) = ws_env {
@@ -1675,6 +1754,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     {
         let weak = win.as_weak();
         let rt_c = Arc::clone(&rt);
@@ -1817,6 +2082,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
 
@@ -2040,6 +2491,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -2369,6 +3006,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -3215,6 +4038,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     // Extensions Manager (.vsix / Open VSX / VS Code import)
     {
         let weak = win.as_weak();
@@ -3275,6 +4284,12 @@ fn main() -> Result<(), slint::PlatformError> {
         win.on_ext_search_submitted(move |q| {
             let query = q.to_string();
             let weak2 = weak.clone();
+            if query.trim().len() < 2 {
+                if let Some(w) = weak.upgrade() {
+                    w.set_openvsx_results(ModelRc::new(Rc::new(VecModel::from(Vec::<OpenVsxItem>::new()))));
+                }
+                return;
+            }
             rt_c.spawn(async move {
                 if let Ok(results) = extensions::search_openvsx(query).await {
                     let _ = slint::invoke_from_event_loop(move || {
@@ -3287,6 +4302,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                     publisher: r.publisher.into(),
                                     version: r.version.into(),
                                     description: r.description.into(),
+                                    downloads: r.downloads.into(),
                                     download_url: r.download_url.into(),
                                 })
                                 .collect();
@@ -3433,6 +4449,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -3975,6 +5177,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -4117,6 +5505,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
 
     // Apple ID, 2FA & Auto-Download Darwin SDK
     {
@@ -4254,6 +5828,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -4478,6 +6238,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -4807,6 +6753,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     {
         let weak = win.as_weak();
         let rt_c = Arc::clone(&rt);
@@ -4953,6 +7085,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -5356,6 +7674,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     git_action!(on_git_init_clicked, git_manager::init_repo);
     git_action!(on_git_push_clicked, git_manager::git_push);
     git_action!(on_git_pull_clicked, git_manager::git_pull);
@@ -5495,6 +7999,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -5665,6 +8355,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -5795,6 +8671,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -5923,6 +8985,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -6058,6 +9306,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -6186,6 +9620,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -6327,6 +9947,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -6459,6 +10265,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -6672,6 +10664,192 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
+        });
+    }
     {
         let weak = win.as_weak();
         let st = Arc::clone(&state);
@@ -6805,6 +10983,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
     {
@@ -7063,6 +11427,192 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+        });
+    }
+    // Deterministic Code Editor Selection Highlight Rectangles
+    {
+        let weak = win.as_weak();
+        win.on_selection_offsets_changed(move |anchor, focus| {
+            if let Some(w) = weak.upgrade() {
+                let src = w.get_code_text().to_string();
+                let rects = compute_selection_rects(&src, anchor, focus);
+                w.set_selection_rects(ModelRc::new(Rc::new(VecModel::from(rects))));
+            }
+        });
+    }
+    // Direct Code Runner (runs active file via runners.json regardless of project type)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let runner_c = Arc::clone(&active_runner);
+        win.on_run_code_runner_clicked(move || {
+            let (ws, active_file) = {
+                let mut guard = st.lock().unwrap();
+                let active = guard.active_file_path.clone();
+                if let Some(tab) = guard.tabs.iter_mut().find(|t| t.path == active && t.dirty) {
+                    if std::fs::write(&tab.path, &tab.content).is_ok() {
+                        tab.dirty = false;
+                    }
+                }
+                if let Some(w) = weak.upgrade() {
+                    sync_tabs_model(&w, &guard.tabs);
+                }
+                (guard.workspace.clone(), active)
+            };
+            match runner::resolve_run_command(&ws, &active_file) {
+                Ok((label, shell_cmd)) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_is_building(true);
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        update_status_pill(&w, &guard, &format!("Running {label}..."));
+                        push_output(&w, &mut guard, 3, format!("▶ [{label}] $ {shell_cmd}"), 4);
+                    }
+                    let weak_line = weak.clone();
+                    let st_line = Arc::clone(&st);
+                    let weak_done = weak.clone();
+                    let st_done = Arc::clone(&st);
+                    let rc2 = Arc::clone(&runner_c);
+                    let lbl_done = label.clone();
+                    rt_c.spawn(async move {
+                        rc2.run_command(
+                            ws,
+                            shell_cmd,
+                            move |line, is_err| {
+                                let w2 = weak_line.clone();
+                                let s2 = Arc::clone(&st_line);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        let mut guard = s2.lock().unwrap();
+                                        push_output(&w, &mut guard, 3, line, if is_err { 2 } else { 0 });
+                                    }
+                                });
+                            },
+                            move |ok, code| {
+                                let w2 = weak_done.clone();
+                                let s2 = Arc::clone(&st_done);
+                                let lbl = lbl_done.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(w) = w2.upgrade() {
+                                        w.set_is_building(false);
+                                        let mut guard = s2.lock().unwrap();
+                                        let msg = if ok { format!("✓ [{lbl}] Exited with code {code}") } else { format!("✗ [{lbl}] Exited with code {code}") };
+                                        push_output(&w, &mut guard, 3, msg, if ok { 3 } else { 2 });
+                                        update_status_pill(&w, &guard, if ok { "Run Succeeded" } else { "Run Failed" });
+                                    }
+                                });
+                            },
+                        )
+                        .await;
+                    });
+                }
+                Err(err_msg) => {
+                    if let Some(w) = weak.upgrade() {
+                        let mut guard = st.lock().unwrap();
+                        w.set_show_output(true);
+                        w.set_output_channel(3);
+                        push_output(&w, &mut guard, 3, err_msg.clone(), 2);
+                    }
+                }
+            }
+        });
+    }
+    // Live Antigravity Extension Host Bridge (Upper Right Sidebar Pane)
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_start_clicked(move || {
+            let ws = st.lock().unwrap().workspace.clone();
+            if let Some(w) = weak.upgrade() {
+                w.set_ag_status_text("Starting Antigravity Extension Host...".into());
+            }
+            let weak2 = weak.clone();
+            let st2 = Arc::clone(&st);
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                let res = eh2
+                    .start_and_activate_antigravity(ws, move |ev| {
+                        let w_e = weak_ev.clone();
+                        let s_e = Arc::clone(&st_ev);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_e.upgrade() {
+                                let mut guard = s_e.lock().unwrap();
+                                guard.ag_logs.push(ev);
+                                if guard.ag_logs.len() > 60 {
+                                    guard.ag_logs.remove(0);
+                                }
+                                sync_ag_model(&w, &guard.ag_logs);
+                            }
+                        });
+                    })
+                    .await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = weak2.upgrade() {
+                        let mut guard = st2.lock().unwrap();
+                        match res {
+                            Ok(status) => {
+                                w.set_ag_status_text(status.clone().into());
+                                guard.ag_logs.push(status);
+                            }
+                            Err(err) => {
+                                w.set_ag_status_text("ExtHost Error".into());
+                                guard.ag_logs.push(err);
+                            }
+                        }
+                        sync_ag_model(&w, &guard.ag_logs);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_open_webview_clicked(move || {
+            let eh2 = Arc::clone(&eh);
+            let weak2 = weak.clone();
+            rt_c.spawn(async move {
+                let url = eh2.get_webview_url().await;
+                if !url.is_empty() {
+                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                } else {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak2.upgrade() {
+                            w.set_toast_title("Antigravity".into());
+                            w.set_toast_msg("Click 'Connect' first to start the Antigravity Hub.".into());
+                            w.set_show_toast(true);
+                        }
+                    });
+                }
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        let eh = Arc::clone(&exthost);
+        win.on_ag_send_clicked(move |msg| {
+            let txt = msg.to_string();
+            if txt.trim().is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                let mut guard = st.lock().unwrap();
+                guard.ag_logs.push(format!("You: {txt}"));
+                sync_ag_model(&w, &guard.ag_logs);
+            }
+            let eh2 = Arc::clone(&eh);
+            rt_c.spawn(async move {
+                eh2.send_message(&txt).await;
+            });
         });
     }
 

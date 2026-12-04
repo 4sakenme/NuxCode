@@ -28,6 +28,12 @@ export struct CompletionEntry {
     insert-suffix: string,
 }
 
+export struct SelectionRect {
+    line: int,
+    start-col: int,
+    col-len: int,
+}
+
 export component EditorPane inherits GlassPanel {
     in property <[EditorTab]> tabs;
     in property <string> active-file-path;
@@ -48,6 +54,7 @@ export component EditorPane inherits GlassPanel {
     in property <int> warning-count: 0;
     in property <string> ghost-suffix: "";
     in property <[CompletionEntry]> completions;
+    in property <[SelectionRect]> selection-rects;
     in-out property <bool> completion-open: false;
     in-out property <int> completion-selected: 0;
     in property <int> inline-diag-line: 0;
@@ -78,6 +85,7 @@ export component EditorPane inherits GlassPanel {
     callback completion-accepted(int, int);
     callback inline-fix-clicked;
     callback editor-shortcut(string, int);
+    callback selection-offsets-changed(int, int);
 
     VerticalLayout {
         padding: 10px;
@@ -286,6 +294,16 @@ export component EditorPane inherits GlassPanel {
                         min-width: 640px;
                         min-height: Math.max(440px, code-input.preferred-height + 48px);
 
+                        // Deterministic Blue Selection Highlight Rectangles (strictly behind syntax tokens)
+                        for sr in root.selection-rects: Rectangle {
+                            x: sr.start-col * (Theme.editor-font-size * 0.60 * 1px);
+                            y: sr.line * (Theme.editor-font-size * 1.35 * 1px);
+                            width: Math.max(8px, sr.col-len * (Theme.editor-font-size * 0.60 * 1px));
+                            height: Theme.editor-font-size * 1.35 * 1px;
+                            border-radius: 3px;
+                            background: #007AFF55;
+                        }
+
                         Text {
                             x: 0px; y: 0px; width: 100%; height: 100%;
                             text: root.layer-plain;
@@ -382,6 +400,7 @@ export component EditorPane inherits GlassPanel {
                                 if (event.modifiers.control && !event.modifiers.alt) {
                                     if (!event.modifiers.shift && (event.text == "a" || event.text == "A")) {
                                         code-input.select-all();
+                                        root.selection-offsets-changed(0, 9999999);
                                         return accept;
                                     }
                                     if (!event.modifiers.shift && (event.text == "s" || event.text == "S")) {
@@ -474,10 +493,14 @@ export component EditorPane inherits GlassPanel {
                                 single-line: false;
                                 wrap: no-wrap;
                                 text <=> root.code-text;
-                                edited => { root.code-edited(self.text, self.cursor-position-byte-offset); }
+                                edited => {
+                                    root.code-edited(self.text, self.cursor-position-byte-offset);
+                                    root.selection-offsets-changed(self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+                                }
                                 cursor-position-changed(pt) => {
                                     root.caret-x = pt.x;
                                     root.caret-y = pt.y;
+                                    root.selection-offsets-changed(self.anchor-position-byte-offset, self.cursor-position-byte-offset);
                                 }
                             }
                         }

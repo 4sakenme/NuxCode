@@ -5,7 +5,7 @@ import {
     SearchResultItem, IssueItem, TestCaseItem, BuildHistoryItem,
     ExtensionItem, OpenVsxItem, SkillItem
 } from "navigator.slint";
-import { EditorPane, EditorTab, BreadcrumbSegment, SiblingEntry, CompletionEntry } from "editor.slint";
+import { EditorPane, EditorTab, BreadcrumbSegment, SiblingEntry, CompletionEntry, SelectionRect } from "editor.slint";
 import { SimulatorPane } from "simulator.slint";
 import { OutputPanel, OutputLine } from "output_panel.slint";
 import { WelcomeScreen, RecentItem } from "welcome.slint";
@@ -70,7 +70,13 @@ export component MainWindow inherits Window {
     // Resizable Pane Dimensions
     in-out property <length> nav-width: 268px;
     in-out property <length> sim-width: 356px;
-    in-out property <length> ai-width: 266px;
+    in-out property <length> ai-width: 280px;
+    in-out property <length> ag-pane-height: 280px;
+    in-out property <bool> ag-expanded: true;
+    in-out property <bool> chat-expanded: true;
+    in property <string> ag-status-text: "Click Connect to launch Antigravity";
+    in property <[McpLogItem]> ag-logs;
+    in-out property <string> ag-input: "";
     in-out property <length> output-height: 205px;
 
     // Status & Breadcrumbs
@@ -83,6 +89,7 @@ export component MainWindow inherits Window {
     in property <[SiblingEntry]> sibling-entries;
     in property <string> ghost-suffix: "";
     in property <[CompletionEntry]> completions;
+    in property <[SelectionRect]> selection-rects;
     in-out property <bool> completion-open: false;
     in-out property <int> completion-selected: 0;
     in property <int> inline-diag-line: 0;
@@ -288,6 +295,11 @@ export component MainWindow inherits Window {
     callback completion-accepted(int, int);
     callback inline-fix-clicked;
     callback editor-shortcut(string, int);
+    callback selection-offsets-changed(int, int);
+    callback run-code-runner-clicked;
+    callback ag-start-clicked;
+    callback ag-open-webview-clicked;
+    callback ag-send-clicked(string);
     callback output-copy-all-clicked;
     callback build-export-clicked;
     callback ext-import-vscode-clicked;
@@ -708,6 +720,7 @@ export component MainWindow inherits Window {
                 extensions: root.extensions;
                 openvsx-results: root.openvsx-results;
                 ext-search-query <=> root.ext-search-query;
+                run-code-runner-clicked => { root.run-code-runner-clicked(); }
                 build-export-clicked => { root.build-export-clicked(); }
                 ext-import-vscode-clicked => { root.ext-import-vscode-clicked(); }
                 ext-install-vsix-clicked => { root.ext-install-vsix-clicked(); }
@@ -739,73 +752,6 @@ export component MainWindow inherits Window {
             }
 
             // Center Column: Editor + Collapsible Bottom Output & Embedded PTY
-            FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
-
     VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 0px;
@@ -832,6 +778,7 @@ export component MainWindow inherits Window {
                     warning-count: root.warning-count;
                     ghost-suffix: root.ghost-suffix;
                     completions: root.completions;
+                    selection-rects: root.selection-rects;
                     completion-open <=> root.completion-open;
                     completion-selected <=> root.completion-selected;
                     inline-diag-line: root.inline-diag-line;
@@ -852,6 +799,7 @@ export component MainWindow inherits Window {
                     completion-accepted(idx, off) => { root.completion-accepted(idx, off); }
                     inline-fix-clicked => { root.inline-fix-clicked(); }
                     editor-shortcut(act, off) => { root.editor-shortcut(act, off); }
+                    selection-offsets-changed(a, f) => { root.selection-offsets-changed(a, f); }
                 }
 
                 if root.show-output: Rectangle {
@@ -932,214 +880,179 @@ export component MainWindow inherits Window {
                 }
             }
 
+            // VS Code-Style 2-Pane Vertical Split Right Sidebar (ANTIGRAVITY + CHAT/SESSIONS & MCP)
             if root.show-ai: GlassPanel {
                 width: root.ai-width;
 
-                FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
-
-    VerticalLayout {
+                VerticalLayout {
                     padding: 10px;
-                    spacing: 8px;
+                    spacing: 6px;
 
-                    HorizontalLayout {
-                        height: 26px;
+                    // UPPER PANE: ANTIGRAVITY EXTENSION WEBVIEW BRIDGE
+                    VerticalLayout {
+                        height: root.ag-expanded ? root.ag-pane-height : 28px;
                         spacing: 6px;
-                        Image { source: @image-url("icons/sparkles.svg"); width: 14px; height: 14px; y: (parent.height - self.height) / 2; colorize: Theme.accent; }
-                        Text { horizontal-stretch: 1; text: "AI & MCP Agent"; font-size: 12.5px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
-                        Rectangle {
-                            height: 20px;
-                            y: 3px;
-                            border-radius: 10px;
-                            background: Theme.accent-soft;
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                Text { text: "macstudio --mcp"; font-size: 10px; font-weight: 600; color: Theme.accent; vertical-alignment: center; }
+
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 5px;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                y: 3px;
+                                border-radius: 5px;
+                                background: agc-ta.has-hover ? Theme.subtle-bg : transparent;
+                                Text { text: root.ag-expanded ? "⌄" : "›"; font-size: 12px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                                agc-ta := TouchArea { mouse-cursor: pointer; clicked => { root.ag-expanded = !root.ag-expanded; } }
+                            }
+                            Image { source: @image-url("icons/sparkles.svg"); width: 13px; height: 13px; y: 5.5px; colorize: Theme.accent; }
+                            Text { horizontal-stretch: 1; text: "ANTIGRAVITY"; font-size: 11px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
+                            PillButton { label: "Connect"; primary: true; clicked => { root.ag-start-clicked(); } }
+                            PillButton { label: "WebUI"; clicked => { root.ag-open-webview-clicked(); } }
+                        }
+
+                        if root.ag-expanded: Text {
+                            text: root.ag-status-text;
+                            font-size: 10px;
+                            font-weight: 600;
+                            color: Theme.accent;
+                            overflow: elide;
+                        }
+
+                        if root.ag-expanded: ListView {
+                            vertical-stretch: 1;
+                            for msg in root.ag-logs: Rectangle {
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Theme.border-color;
+                                background: Theme.elevated-bg;
+                                HorizontalLayout {
+                                    padding: 7px;
+                                    Text { text: msg.text; font-size: 10.5px; color: Theme.text-secondary; wrap: word-wrap; }
+                                }
                             }
                         }
-                    }
 
-                    FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
-
-    VerticalLayout {
-                        spacing: 5px;
-                        HorizontalLayout {
-                            spacing: 5px;
-                            PillButton { horizontal-stretch: 1; label: "snapshot"; clicked => { root.mcp-tool-clicked("snapshot"); } }
-                            PillButton { horizontal-stretch: 1; label: "screenshot"; clicked => { root.mcp-tool-clicked("screenshot"); } }
-                        }
-                        HorizontalLayout {
-                            spacing: 5px;
-                            PillButton { horizontal-stretch: 1; label: "tap"; clicked => { root.mcp-tool-clicked("tap"); } }
-                            PillButton { horizontal-stretch: 1; label: "xtool"; clicked => { root.mcp-tool-clicked("xtool"); } }
-                        }
-                    }
-
-                    ListView {
-                        vertical-stretch: 1;
-                        for msg in root.mcp-logs: Rectangle {
+                        if root.ag-expanded: Rectangle {
+                            height: 30px;
                             border-radius: 9px;
                             border-width: 1px;
                             border-color: Theme.border-color;
                             background: Theme.elevated-bg;
                             HorizontalLayout {
-                                padding: 8px;
-                                Text { text: msg.text; font-size: 11px; color: Theme.text-secondary; wrap: word-wrap; }
+                                padding-left: 8px; padding-right: 4px; spacing: 4px;
+                                TextInput {
+                                    horizontal-stretch: 1;
+                                    text <=> root.ag-input;
+                                    font-size: 11px;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    accepted => { root.ag-send-clicked(self.text); root.ag-input = ""; }
+                                }
+                                IconButton { size: 22px; icon: @image-url("icons/send.svg"); active: true; clicked => { root.ag-send-clicked(root.ag-input); root.ag-input = ""; } }
                             }
                         }
                     }
 
+                    // DRAGGABLE 4px HORIZONTAL SPLITTER
                     Rectangle {
-                        height: 34px;
-                        border-radius: 10px;
-                        border-width: 1px;
-                        border-color: Theme.border-color;
-                        background: Theme.elevated-bg;
+                        height: 6px;
+                        Rectangle {
+                            x: (parent.width - 48px) / 2;
+                            y: 2px;
+                            width: 48px;
+                            height: 2px;
+                            border-radius: 1px;
+                            background: ag-split-ta.has-hover || ag-split-ta.pressed ? Theme.accent : Theme.border-color;
+                        }
+                        ag-split-ta := TouchArea {
+                            mouse-cursor: row-resize;
+                            moved => {
+                                if self.pressed {
+                                    root.ag-pane-height = Math.max(120px, Math.min(520px, root.ag-pane-height + (self.mouse-y - self.pressed-y)));
+                                }
+                            }
+                        }
+                    }
+
+                    // LOWER PANE: CHAT / SESSIONS & NUXCODE MCP AGENT
+                    VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 6px;
 
                         HorizontalLayout {
-                            padding-left: 9px;
-                            padding-right: 4px;
-                            spacing: 6px;
-                            TextInput {
-                                horizontal-stretch: 1;
-                                text <=> root.ai-input;
-                                font-size: 11.5px;
-                                color: Theme.text-primary;
-                                vertical-alignment: center;
-                                single-line: true;
-                                accepted => { root.ai-command-submitted(self.text); }
+                            height: 24px;
+                            spacing: 5px;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                y: 3px;
+                                border-radius: 5px;
+                                background: chc-ta.has-hover ? Theme.subtle-bg : transparent;
+                                Text { text: root.chat-expanded ? "⌄" : "›"; font-size: 12px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                                chc-ta := TouchArea { mouse-cursor: pointer; clicked => { root.chat-expanded = !root.chat-expanded; } }
                             }
-                            IconButton { size: 26px; icon: @image-url("icons/send.svg"); active: true; clicked => { root.ai-command-submitted(root.ai-input); } }
+                            Text { horizontal-stretch: 1; text: "CHAT / SESSIONS"; font-size: 10.5px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
+                            Rectangle {
+                                height: 18px;
+                                y: 3px;
+                                border-radius: 9px;
+                                background: Theme.accent-soft;
+                                HorizontalLayout {
+                                    padding-left: 7px; padding-right: 7px;
+                                    Text { text: "nuxcode --mcp"; font-size: 9.5px; font-weight: 600; color: Theme.accent; vertical-alignment: center; }
+                                }
+                            }
+                        }
+
+                        if root.chat-expanded: VerticalLayout {
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 5px;
+                                PillButton { horizontal-stretch: 1; label: "snapshot"; clicked => { root.mcp-tool-clicked("snapshot"); } }
+                                PillButton { horizontal-stretch: 1; label: "screenshot"; clicked => { root.mcp-tool-clicked("screenshot"); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 5px;
+                                PillButton { horizontal-stretch: 1; label: "tap"; clicked => { root.mcp-tool-clicked("tap"); } }
+                                PillButton { horizontal-stretch: 1; label: "xtool"; clicked => { root.mcp-tool-clicked("xtool"); } }
+                            }
+                        }
+
+                        if root.chat-expanded: ListView {
+                            vertical-stretch: 1;
+                            for msg in root.mcp-logs: Rectangle {
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: Theme.border-color;
+                                background: Theme.elevated-bg;
+                                HorizontalLayout {
+                                    padding: 7px;
+                                    Text { text: msg.text; font-size: 10.5px; color: Theme.text-secondary; wrap: word-wrap; }
+                                }
+                            }
+                        }
+
+                        if root.chat-expanded: Rectangle {
+                            height: 30px;
+                            border-radius: 9px;
+                            border-width: 1px;
+                            border-color: Theme.border-color;
+                            background: Theme.elevated-bg;
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 4px; spacing: 4px;
+                                TextInput {
+                                    horizontal-stretch: 1;
+                                    text <=> root.ai-input;
+                                    font-size: 11px;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    accepted => { root.ai-command-submitted(self.text); }
+                                }
+                                IconButton { size: 22px; icon: @image-url("icons/send.svg"); active: true; clicked => { root.ai-command-submitted(root.ai-input); } }
+                            }
                         }
                     }
                 }
@@ -1354,73 +1267,6 @@ export component MainWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
 
-            FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
-
     VerticalLayout {
                 padding: 20px;
                 spacing: 10px;
@@ -1433,73 +1279,6 @@ export component MainWindow inherits Window {
                         width: 38px;
                         height: 38px;
                     }
-                    FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
-
     VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 2px;
@@ -1520,73 +1299,6 @@ export component MainWindow inherits Window {
                         border-width: 1px;
                         border-color: root.auth-logged-in ? Theme.success : Theme.border-color;
                         background: Theme.elevated-bg;
-                        FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
-
     VerticalLayout {
                             padding: 10px;
                             spacing: 4px;
@@ -1640,73 +1352,6 @@ export component MainWindow inherits Window {
                         border-width: 1px;
                         border-color: root.sdk-installed ? Theme.success : Theme.border-color;
                         background: root.sdk-installed ? Theme.success-soft : Theme.elevated-bg;
-                        FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
-
     VerticalLayout {
                             padding: 10px;
                             spacing: 4px;
@@ -1728,73 +1373,6 @@ export component MainWindow inherits Window {
                     border-width: 1px;
                     border-color: Theme.accent;
                     background: Theme.accent-soft;
-
-                    FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
 
     VerticalLayout {
                         padding: 10px;
@@ -1998,73 +1576,6 @@ export component MainWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
 
-            FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
-
     VerticalLayout {
                 padding: 18px;
                 spacing: 10px;
@@ -2139,73 +1650,6 @@ export component MainWindow inherits Window {
             height: 285px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-
-            FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
 
     VerticalLayout {
                 padding: 18px;
@@ -2368,73 +1812,6 @@ export component MainWindow inherits Window {
             y: Math.min(root.height - 340px, Math.max(10px, root.ctx-y));
             width: 235px;
             height: 325px;
-
-            FocusScope {
-        width: 100%;
-        height: 100%;
-        capture-key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (root.show-palette) {
-                    root.show-palette = false;
-                    return accept;
-                }
-                if (root.show-app-menu) {
-                    root.show-app-menu = false;
-                    return accept;
-                }
-                if (root.show-ctx-menu) {
-                    root.show-ctx-menu = false;
-                    return accept;
-                }
-            }
-            if (event.modifiers.control && !event.modifiers.alt) {
-                if (event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 1;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "p" || event.text == "P")) {
-                    root.palette-mode = 0;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(0);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "o" || event.text == "O")) {
-                    root.palette-mode = 2;
-                    root.palette-query = "";
-                    root.palette-selected = 0;
-                    root.show-palette = true;
-                    root.palette-opened(2);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "f" || event.text == "F")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 3;
-                    root.nav-tab-changed(3);
-                    return accept;
-                }
-                if (event.modifiers.shift && (event.text == "g" || event.text == "G")) {
-                    root.show-nav = true;
-                    root.active-nav-tab = 1;
-                    root.nav-tab-changed(1);
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "b" || event.text == "B")) {
-                    root.show-nav = !root.show-nav;
-                    return accept;
-                }
-                if (!event.modifiers.shift && (event.text == "j" || event.text == "J")) {
-                    root.show-output = !root.show-output;
-                    return accept;
-                }
-            }
-            return reject;
-        }
 
     VerticalLayout {
                 padding: 6px;

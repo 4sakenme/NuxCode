@@ -21,6 +21,7 @@ pub struct OpenVsxResult {
     pub publisher: String,
     pub version: String,
     pub description: String,
+    pub downloads: String,
     pub download_url: String,
 }
 
@@ -204,7 +205,7 @@ pub async fn search_openvsx(query: String) -> Result<Vec<OpenVsxResult>, String>
             }
         })
         .collect();
-    let url = format!("https://open-vsx.org/api/-/search?query={q}&size=8");
+    let url = format!("https://open-vsx.org/api/-/search?query={q}&size=25");
     let out = tokio::process::Command::new("curl")
         .args(["-fsSL", "--max-time", "10", &url])
         .output()
@@ -227,6 +228,14 @@ pub async fn search_openvsx(query: String) -> Result<Vec<OpenVsxResult>, String>
                 .and_then(|f| f.get("download"))
                 .and_then(|s| s.as_str())
                 .unwrap_or("");
+            let dl_count = item.get("downloadCount").and_then(|n| n.as_u64()).unwrap_or(0);
+            let downloads = if dl_count >= 1_000_000 {
+                format!("{:.1}M", dl_count as f64 / 1_000_000.0)
+            } else if dl_count >= 1_000 {
+                format!("{:.1}K", dl_count as f64 / 1_000.0)
+            } else {
+                dl_count.to_string()
+            };
             if !ns.is_empty() && !name.is_empty() {
                 results.push(OpenVsxResult {
                     id: format!("{ns}.{name}"),
@@ -234,6 +243,7 @@ pub async fn search_openvsx(query: String) -> Result<Vec<OpenVsxResult>, String>
                     publisher: ns.to_string(),
                     version: ver.to_string(),
                     description: desc.to_string(),
+                    downloads,
                     download_url: dl.to_string(),
                 });
             }
