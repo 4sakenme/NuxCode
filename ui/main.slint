@@ -5,7 +5,7 @@ import {
     SearchResultItem, IssueItem, TestCaseItem, BuildHistoryItem,
     ExtensionItem, OpenVsxItem, SkillItem
 } from "navigator.slint";
-import { EditorPane, EditorTab, BreadcrumbSegment, SiblingEntry, CompletionEntry, SelectionRect } from "editor.slint";
+import { EditorPane, EditorTab, BreadcrumbSegment, SiblingEntry, CompletionEntry, SelectionRect, DiffRow } from "editor.slint";
 import { SimulatorPane } from "simulator.slint";
 import { OutputPanel, OutputLine } from "output_panel.slint";
 import { WelcomeScreen, RecentItem } from "welcome.slint";
@@ -76,6 +76,12 @@ export component MainWindow inherits Window {
     in-out property <bool> chat-expanded: true;
     in property <string> ag-status-text: "Click Connect to launch Antigravity";
     in property <[McpLogItem]> ag-logs;
+    in-out property <bool> diff-mode: false;
+    in-out property <[DiffRow]> diff-rows;
+    in-out property <string> diff-left-title: "Original (HEAD)";
+    in-out property <string> diff-right-title: "Modified (Current)";
+    in-out property <int> diff-added-count: 0;
+    in-out property <int> diff-removed-count: 0;
     in-out property <string> ag-input: "";
     in-out property <length> output-height: 205px;
 
@@ -299,7 +305,9 @@ export component MainWindow inherits Window {
     callback run-code-runner-clicked;
     callback ag-start-clicked;
     callback ag-open-webview-clicked;
+    callback ag-login-clicked;
     callback ag-send-clicked(string);
+    callback toggle-diff-clicked;
     callback output-copy-all-clicked;
     callback build-export-clicked;
     callback ext-import-vscode-clicked;
@@ -779,6 +787,12 @@ export component MainWindow inherits Window {
                     ghost-suffix: root.ghost-suffix;
                     completions: root.completions;
                     selection-rects: root.selection-rects;
+                    diff-mode <=> root.diff-mode;
+                    diff-rows: root.diff-rows;
+                    diff-left-title: root.diff-left-title;
+                    diff-right-title: root.diff-right-title;
+                    diff-added-count: root.diff-added-count;
+                    diff-removed-count: root.diff-removed-count;
                     completion-open <=> root.completion-open;
                     completion-selected <=> root.completion-selected;
                     inline-diag-line: root.inline-diag-line;
@@ -800,6 +814,7 @@ export component MainWindow inherits Window {
                     inline-fix-clicked => { root.inline-fix-clicked(); }
                     editor-shortcut(act, off) => { root.editor-shortcut(act, off); }
                     selection-offsets-changed(a, f) => { root.selection-offsets-changed(a, f); }
+                    toggle-diff-clicked => { root.toggle-diff-clicked(); }
                 }
 
                 if root.show-output: Rectangle {
@@ -908,6 +923,7 @@ export component MainWindow inherits Window {
                             Image { source: @image-url("icons/sparkles.svg"); width: 13px; height: 13px; y: 5.5px; colorize: Theme.accent; }
                             Text { horizontal-stretch: 1; text: "ANTIGRAVITY"; font-size: 11px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
                             PillButton { label: "Connect"; primary: true; clicked => { root.ag-start-clicked(); } }
+                            PillButton { label: "Sign In"; clicked => { root.ag-login-clicked(); } }
                             PillButton { label: "WebUI"; clicked => { root.ag-open-webview-clicked(); } }
                         }
 

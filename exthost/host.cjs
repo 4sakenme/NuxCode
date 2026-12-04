@@ -51,6 +51,7 @@ let activeWorkspace = process.env.NUXCODE_WORKSPACE || process.cwd();
 const commands = new Map();
 const webviewProviders = new Map();
 let latestWebviewHtml = "<html><body style='background:#0F172A;color:#E2E8F0;font-family:sans-serif;padding:24px'><h3>Antigravity Extension Host Ready</h3><p>Waiting for extension webview...</p></body></html>";
+let webviewHtmlVersion = 1;
 let webviewReceiveEmitter = new EventEmitter();
 const pendingOutboundMessages = [];
 let webviewPort = 0;
@@ -81,7 +82,45 @@ const server = http.createServer((req, res) => {
   if (req.url === "/api/poll") {
     const batch = pendingOutboundMessages.splice(0, pendingOutboundMessages.length);
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(batch));
+    res.end(JSON.stringify({ htmlVersion: webviewHtmlVersion, messages: batch }));
+    return;
+  }
+  if (req.url === "/nuxcode-vscode-shim.js") {
+    const shimJs = `
+window.__nuxcodeHtmlVer = ${webviewHtmlVersion};
+window.acquireVsCodeApi = () => ({
+  postMessage: (msg) => {
+    fetch('/api/postMessage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(msg)
+    }).catch(() => {});
+  },
+  getState: () => {
+    try { return JSON.parse(localStorage.getItem('nuxcode_wv_state') || 'null'); }
+    catch { return null; }
+  },
+  setState: (s) => {
+    try { localStorage.setItem('nuxcode_wv_state', JSON.stringify(s)); } catch {}
+  }
+});
+setInterval(async () => {
+  try {
+    const r = await fetch('/api/poll');
+    const data = await r.json();
+    if (data && typeof data.htmlVersion === 'number' && data.htmlVersion > window.__nuxcodeHtmlVer) {
+      window.location.reload();
+      return;
+    }
+    const msgs = Array.isArray(data) ? data : (data && Array.isArray(data.messages) ? data.messages : []);
+    for (const m of msgs) {
+      window.dispatchEvent(new MessageEvent('message', { data: m }));
+    }
+  } catch {}
+}, 200);
+`;
+    res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+    res.end(shimJs);
     return;
   }
   if (req.url && req.url.startsWith("/extfile/")) {
@@ -94,24 +133,12 @@ const server = http.createServer((req, res) => {
       return;
     }
   }
-  // Inject acquireVsCodeApi() bridge into Antigravity Webview HTML
-  const shimScript = `<script>
-window.acquireVsCodeApi = () => ({
-  postMessage: (msg) => fetch('/api/postMessage', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(msg) }),
-  getState: () => JSON.parse(localStorage.getItem('nuxcode_wv_state') || 'null'),
-  setState: (s) => localStorage.setItem('nuxcode_wv_state', JSON.stringify(s))
-});
-setInterval(async () => {
-  try {
-    const r = await fetch('/api/poll');
-    const msgs = await r.json();
-    for (const m of msgs) window.postMessage(m, '*');
-  } catch {}
-}, 250);
-</script>`;
-  const html = latestWebviewHtml.includes("<head>")
-    ? latestWebviewHtml.replace("<head>", "<head>" + shimScript)
-    : shimScript + latestWebviewHtml;
+  // Inject external acquireVsCodeApi() bridge and strip restrictive CSP meta tags on loopback
+  const shimTag = `<script src="http://127.0.0.1:${webviewPort}/nuxcode-vscode-shim.js"></script>`;
+  const strippedHtml = latestWebviewHtml.replace(/<meta[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, "");
+  const html = strippedHtml.includes("<head>")
+    ? strippedHtml.replace("<head>", "<head>" + shimTag)
+    : shimTag + strippedHtml;
   res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
   res.end(html);
 });
@@ -275,6 +302,7 @@ const vscodeShim = {
         get html() { return latestWebviewHtml; },
         set html(val) {
           latestWebviewHtml = String(val || "");
+          webviewHtmlVersion++;
           sendJson({
             jsonrpc: "2.0",
             method: "exthost/webviewReady",

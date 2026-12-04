@@ -514,3 +514,178 @@ pub async fn collect_runtime_metrics(device_name: &str) -> RuntimeMetrics {
         active_device: device_name.to_string(),
     }
 }
+
+#[derive(Clone, Debug)]
+pub struct SplitDiffRow {
+    pub left_line_no: String,
+    pub left_text: String,
+    pub left_kind: i32,  // 0=unchanged, 1=removed, 2=spacer
+    pub right_line_no: String,
+    pub right_text: String,
+    pub right_kind: i32, // 0=unchanged, 1=added, 2=spacer
+}
+
+pub fn load_original_for_diff(workspace: &str, file_path: &str) -> (String, String) {
+    if !workspace.is_empty() && !file_path.is_empty() {
+        let ws = Path::new(workspace);
+        let fp = Path::new(file_path);
+        if let Ok(rel) = fp.strip_prefix(ws) {
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            let spec = format!("HEAD:{rel_str}");
+            if let Ok(out) = std::process::Command::new("git")
+                .args(["-C", workspace, "show", &spec])
+                .output()
+            {
+                if out.status.success() {
+                    return (
+                        "Original (HEAD)".into(),
+                        String::from_utf8_lossy(&out.stdout).into_owned(),
+                    );
+                }
+            }
+        }
+    }
+    if !file_path.is_empty() {
+        if let Ok(content) = std::fs::read_to_string(file_path) {
+            return ("Saved on Disk".into(), content);
+        }
+    }
+    ("Original (Empty)".into(), String::new())
+}
+
+pub fn compute_split_diff(original: &str, modified: &str) -> (Vec<SplitDiffRow>, i32, i32) {
+    let left: Vec<&str> = if original.is_empty() {
+        Vec::new()
+    } else {
+        original.lines().collect()
+    };
+    let right: Vec<&str> = if modified.is_empty() {
+        Vec::new()
+    } else {
+        modified.lines().collect()
+    };
+
+    let n = left.len();
+    let m = right.len();
+
+    #[derive(Clone, Copy)]
+    enum Op {
+        Eq(usize, usize),
+        Del(usize),
+        Add(usize),
+    }
+
+    let mut ops: Vec<Op> = Vec::new();
+    if n.saturating_mul(m) <= 2_000_000 {
+        let cols = m + 1;
+        let mut dp = vec![0u32; (n + 1) * cols];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                dp[i * cols + j] = if left[i] == right[j] {
+                    dp[(i + 1) * cols + (j + 1)] + 1
+                } else {
+                    dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+                };
+            }
+        }
+        let mut i = 0;
+        let mut j = 0;
+        while i < n && j < m {
+            if left[i] == right[j] {
+                ops.push(Op::Eq(i, j));
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
+                ops.push(Op::Del(i));
+                i += 1;
+            } else {
+                ops.push(Op::Add(j));
+                j += 1;
+            }
+        }
+        while i < n {
+            ops.push(Op::Del(i));
+            i += 1;
+        }
+        while j < m {
+            ops.push(Op::Add(j));
+            j += 1;
+        }
+    } else {
+        // Fast fallback for very large files
+        let min_len = n.min(m);
+        for k in 0..min_len {
+            if left[k] == right[k] {
+                ops.push(Op::Eq(k, k));
+            } else {
+                ops.push(Op::Del(k));
+                ops.push(Op::Add(k));
+            }
+        }
+        for i in min_len..n {
+            ops.push(Op::Del(i));
+        }
+        for j in min_len..m {
+            ops.push(Op::Add(j));
+        }
+    }
+
+    let mut rows = Vec::with_capacity(ops.len());
+    let mut added_count = 0i32;
+    let mut removed_count = 0i32;
+    let mut dels: Vec<usize> = Vec::new();
+    let mut adds: Vec<usize> = Vec::new();
+
+    let flush_hunk = |dels: &mut Vec<usize>,
+                      adds: &mut Vec<usize>,
+                      rows: &mut Vec<SplitDiffRow>,
+                      added_count: &mut i32,
+                      removed_count: &mut i32| {
+        let count = dels.len().max(adds.len());
+        for k in 0..count {
+            let (l_no, l_txt, l_kind) = if let Some(&li) = dels.get(k) {
+                *removed_count += 1;
+                ((li + 1).to_string(), left[li].to_string(), 1)
+            } else {
+                (String::new(), String::new(), 2)
+            };
+            let (r_no, r_txt, r_kind) = if let Some(&rj) = adds.get(k) {
+                *added_count += 1;
+                ((rj + 1).to_string(), right[rj].to_string(), 1)
+            } else {
+                (String::new(), String::new(), 2)
+            };
+            rows.push(SplitDiffRow {
+                left_line_no: l_no,
+                left_text: l_txt,
+                left_kind: l_kind,
+                right_line_no: r_no,
+                right_text: r_txt,
+                right_kind: r_kind,
+            });
+        }
+        dels.clear();
+        adds.clear();
+    };
+
+    for op in ops {
+        match op {
+            Op::Eq(i, j) => {
+                flush_hunk(&mut dels, &mut adds, &mut rows, &mut added_count, &mut removed_count);
+                rows.push(SplitDiffRow {
+                    left_line_no: (i + 1).to_string(),
+                    left_text: left[i].to_string(),
+                    left_kind: 0,
+                    right_line_no: (j + 1).to_string(),
+                    right_text: right[j].to_string(),
+                    right_kind: 0,
+                });
+            }
+            Op::Del(i) => dels.push(i),
+            Op::Add(j) => adds.push(j),
+        }
+    }
+    flush_hunk(&mut dels, &mut adds, &mut rows, &mut added_count, &mut removed_count);
+
+    (rows, added_count, removed_count)
+}

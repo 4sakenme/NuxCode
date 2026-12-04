@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -113,18 +113,27 @@ impl ExtHostBridge {
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
                     if let Some(method) = v.get("method").and_then(|m| m.as_str()) {
-                        if method == "exthost/ready" || method == "exthost/webviewReady" || method == "exthost/hubReady" {
+                        if method == "exthost/ready" || method == "exthost/webviewReady" {
                             if let Some(url) = v
                                 .get("params")
                                 .and_then(|p| p.get("webviewUrl").or_else(|| p.get("url")))
                                 .and_then(|u| u.as_str())
                             {
                                 *wv_url_ref.lock().await = url.to_string();
-                                if method == "exthost/hubReady" {
-                                    on_ev(format!("✓ Antigravity Live Hub ready: {url}"));
-                                } else {
-                                    on_ev(format!("Antigravity Webview Bridge live at {url}"));
-                                }
+                                on_ev(format!("Antigravity Webview Bridge live at {url}"));
+                            }
+                        } else if method == "exthost/hubReady" {
+                            if let Some(url) = v
+                                .get("params")
+                                .and_then(|p| p.get("url").or_else(|| p.get("webviewUrl")))
+                                .and_then(|u| u.as_str())
+                            {
+                                on_ev(format!("✓ Antigravity Live Hub ready: {url}"));
+                            }
+                        } else if method == "exthost/openExternal" {
+                            if let Some(url) = v.get("params").and_then(|p| p.get("url")).and_then(|u| u.as_str()) {
+                                let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                                on_ev(format!("Opened external login/URL in browser: {url}"));
                             }
                         } else if method == "exthost/log" {
                             if let Some(msg) = v.get("params").and_then(|p| p.get("message")).and_then(|m| m.as_str()) {
@@ -175,6 +184,87 @@ impl ExtHostBridge {
             });
             let _ = stdin.write_all(format!("{req}\n").as_bytes()).await;
             let _ = stdin.flush().await;
+        }
+    }
+
+    pub fn open_webkit_webview(url: &str) {
+        let candidates = [
+            PathBuf::from("/home/kuro/Projects/MacStudio/scripts/webview_pane.py"),
+            PathBuf::from("/home/kuro/Documents/NuxCode/scripts/webview_pane.py"),
+            crate::settings::config_dir().join("scripts/webview_pane.py"),
+        ];
+        if let Some(script) = candidates.into_iter().find(|p| p.is_file()) {
+            if std::process::Command::new("python3")
+                .arg(&script)
+                .arg(url)
+                .spawn()
+                .is_ok()
+            {
+                return;
+            }
+        }
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+
+    pub async fn trigger_google_login<F>(on_event: F)
+    where
+        F: Fn(String) + Send + Sync + 'static,
+    {
+        let agy_bin = [
+            "/home/kuro/.gemini/bin/agy",
+            "agy",
+        ]
+        .into_iter()
+        .find(|b| {
+            b.starts_with('/') && std::path::Path::new(b).is_file()
+                || std::process::Command::new("sh")
+                    .args(["-c", &format!("command -v {b} >/dev/null 2>&1")])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+        });
+
+        let Some(bin) = agy_bin else {
+            let _ = std::process::Command::new("xdg-open")
+                .arg("https://accounts.google.com")
+                .spawn();
+            on_event("Opened Google Sign-In in browser (agy CLI not found).".into());
+            return;
+        };
+
+        let mut opened_url = false;
+        if let Ok(mut child) = Command::new(bin)
+            .args(["usage"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            if let Some(stdout) = child.stdout.take() {
+                let mut lines = BufReader::new(stdout).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if let Some(idx) = line.find("https://") {
+                        let url: String = line[idx..]
+                            .chars()
+                            .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'' && *c != ')')
+                            .collect();
+                        if !url.is_empty() {
+                            let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                            opened_url = true;
+                        }
+                    }
+                    if !line.trim().is_empty() {
+                        on_event(line);
+                    }
+                }
+            }
+            let _ = child.wait().await;
+        }
+
+        if !opened_url {
+            let _ = std::process::Command::new("xdg-open")
+                .arg("https://accounts.google.com")
+                .spawn();
+            on_event("Opened Google Sign-In popup in your web browser.".into());
         }
     }
 }

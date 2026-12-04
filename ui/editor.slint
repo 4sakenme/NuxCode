@@ -34,6 +34,15 @@ export struct SelectionRect {
     col-len: int,
 }
 
+export struct DiffRow {
+    left-line-no: string,
+    left-text: string,
+    left-kind: int,
+    right-line-no: string,
+    right-text: string,
+    right-kind: int,
+}
+
 export component EditorPane inherits GlassPanel {
     in property <[EditorTab]> tabs;
     in property <string> active-file-path;
@@ -55,6 +64,12 @@ export component EditorPane inherits GlassPanel {
     in property <string> ghost-suffix: "";
     in property <[CompletionEntry]> completions;
     in property <[SelectionRect]> selection-rects;
+    in-out property <bool> diff-mode: false;
+    in property <[DiffRow]> diff-rows;
+    in property <string> diff-left-title: "Original (HEAD)";
+    in property <string> diff-right-title: "Modified (Current)";
+    in property <int> diff-added-count: 0;
+    in property <int> diff-removed-count: 0;
     in-out property <bool> completion-open: false;
     in-out property <int> completion-selected: 0;
     in property <int> inline-diag-line: 0;
@@ -86,6 +101,7 @@ export component EditorPane inherits GlassPanel {
     callback inline-fix-clicked;
     callback editor-shortcut(string, int);
     callback selection-offsets-changed(int, int);
+    callback toggle-diff-clicked;
 
     VerticalLayout {
         padding: 10px;
@@ -256,12 +272,16 @@ export component EditorPane inherits GlassPanel {
                     }
                 }
 
+                PillButton { y: 1px; min-width: 56px; horizontal-stretch: 0; label: root.diff-mode ? "Editor" : "Diff"; primary: root.diff-mode; clicked => { root.toggle-diff-clicked(); } }
                 PillButton { y: 1px; min-width: 58px; horizontal-stretch: 0; label: "Save"; clicked => { root.save-clicked(); } }
             }
         }
 
         // Line-Numbered Syntax-Highlighted Swift Editor
         Rectangle {
+            visible: !root.diff-mode;
+            max-height: root.diff-mode ? 0px : 99999px;
+            clip: true;
             vertical-stretch: 1;
             border-radius: 10px;
             border-width: 1px;
@@ -667,6 +687,198 @@ export component EditorPane inherits GlassPanel {
                                             root.completion-accepted(idx, code-input.cursor-position-byte-offset);
                                             code-input.focus();
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // VS Code-Style Split Side-by-Side Diff Viewer
+        if root.diff-mode: Rectangle {
+            vertical-stretch: 1;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border-color;
+            background: Theme.editor-bg;
+            clip: true;
+
+            VerticalLayout {
+                spacing: 0px;
+
+                // Split Diff Header Bar (50/50)
+                Rectangle {
+                    height: 30px;
+                    background: Theme.subtle-bg;
+
+                    HorizontalLayout {
+                        spacing: 0px;
+
+                        // Left Header
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.diff-left-title;
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Rectangle {
+                                height: 18px;
+                                y: 6px;
+                                border-radius: 9px;
+                                background: #FF3B3028;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: "-" + root.diff-removed-count;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        color: #FF453A;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { width: 1px; background: Theme.border-color; }
+
+                        // Right Header
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.diff-right-title;
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Rectangle {
+                                height: 18px;
+                                y: 6px;
+                                border-radius: 9px;
+                                background: #34C75928;
+                                HorizontalLayout {
+                                    padding-left: 7px;
+                                    padding-right: 7px;
+                                    Text {
+                                        text: "+" + root.diff-added-count;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        color: #30D158;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-color; }
+
+                // Synchronized Side-by-Side Diff Rows
+                ScrollView {
+                    vertical-stretch: 1;
+                    width: 100%;
+
+                    VerticalLayout {
+                        spacing: 0px;
+                        alignment: start;
+
+                        for row in root.diff-rows: HorizontalLayout {
+                            min-height: 20px;
+                            spacing: 0px;
+
+                            // Left Side (Original)
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                background: row.left-kind == 1 ? #FF3B3026 : (row.left-kind == 2 ? #64748B14 : transparent);
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 8px;
+                                    spacing: 4px;
+                                    Text {
+                                        width: 36px;
+                                        text: row.left-line-no;
+                                        font-family: "JetBrainsMono Nerd Font";
+                                        font-size: (Theme.editor-font-size - 1) * 1px;
+                                        color: Theme.text-muted;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        width: 14px;
+                                        text: row.left-kind == 1 ? "-" : "";
+                                        font-family: "JetBrainsMono Nerd Font";
+                                        font-size: Theme.editor-font-size * 1px;
+                                        font-weight: 700;
+                                        color: #FF453A;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: row.left-text;
+                                        font-family: "JetBrainsMono Nerd Font";
+                                        font-size: Theme.editor-font-size * 1px;
+                                        color: row.left-kind == 1 ? Theme.text-primary : Theme.text-secondary;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Rectangle { width: 1px; background: Theme.border-color; }
+
+                            // Right Side (Modified)
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                background: row.right-kind == 1 ? #34C75926 : (row.right-kind == 2 ? #64748B14 : transparent);
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 8px;
+                                    spacing: 4px;
+                                    Text {
+                                        width: 36px;
+                                        text: row.right-line-no;
+                                        font-family: "JetBrainsMono Nerd Font";
+                                        font-size: (Theme.editor-font-size - 1) * 1px;
+                                        color: Theme.text-muted;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        width: 14px;
+                                        text: row.right-kind == 1 ? "+" : "";
+                                        font-family: "JetBrainsMono Nerd Font";
+                                        font-size: Theme.editor-font-size * 1px;
+                                        font-weight: 700;
+                                        color: #30D158;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: row.right-text;
+                                        font-family: "JetBrainsMono Nerd Font";
+                                        font-size: Theme.editor-font-size * 1px;
+                                        color: row.right-kind == 1 ? Theme.text-primary : Theme.text-secondary;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
                                     }
                                 }
                             }

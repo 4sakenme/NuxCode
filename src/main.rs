@@ -1868,11 +1868,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -1906,7 +1915,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -2198,11 +2207,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -2236,7 +2254,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -2607,11 +2625,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -2645,7 +2672,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -3122,11 +3149,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -3160,7 +3196,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -4152,11 +4188,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -4190,7 +4235,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -4565,11 +4610,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -4603,7 +4657,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -5291,11 +5345,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -5329,7 +5392,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -5619,11 +5682,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -5657,7 +5729,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -5944,11 +6016,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -5982,7 +6063,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -6354,11 +6435,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -6392,7 +6482,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -6867,11 +6957,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -6905,7 +7004,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -7201,11 +7300,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -7239,7 +7347,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -7788,11 +7896,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -7826,7 +7943,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -8115,11 +8232,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -8153,7 +8279,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -8469,11 +8595,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -8507,7 +8642,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -8785,11 +8920,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -8823,7 +8967,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -9101,11 +9245,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -9139,7 +9292,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -9420,11 +9573,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -9458,7 +9620,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -9736,11 +9898,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -9774,7 +9945,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -10061,11 +10232,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -10099,7 +10279,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -10381,11 +10561,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -10419,7 +10608,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -10778,11 +10967,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -10816,7 +11014,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -11099,11 +11297,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -11137,7 +11344,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -11543,11 +11750,20 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_e.upgrade() {
                                 let mut guard = s_e.lock().unwrap();
-                                guard.ag_logs.push(ev);
-                                if guard.ag_logs.len() > 60 {
-                                    guard.ag_logs.remove(0);
+                                if ev.contains("[Antigravity]")
+                                    || ev.contains("[LAUNCH]")
+                                    || ev.contains("[HUB STDOUT]")
+                                    || ev.contains("[INSTALL]")
+                                    || ev.contains("[exthost]")
+                                {
+                                    push_output(&w, &mut guard, 1, ev, 0);
+                                } else {
+                                    guard.ag_logs.push(ev);
+                                    if guard.ag_logs.len() > 60 {
+                                        guard.ag_logs.remove(0);
+                                    }
+                                    sync_ag_model(&w, &guard.ag_logs);
                                 }
-                                sync_ag_model(&w, &guard.ag_logs);
                             }
                         });
                     })
@@ -11581,7 +11797,7 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 let url = eh2.get_webview_url().await;
                 if !url.is_empty() {
-                    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                    exthost_bridge::ExtHostBridge::open_webkit_webview(&url);
                 } else {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(w) = weak2.upgrade() {
@@ -11613,6 +11829,105 @@ fn main() -> Result<(), slint::PlatformError> {
             rt_c.spawn(async move {
                 eh2.send_message(&txt).await;
             });
+        });
+    }
+
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        let rt_c = Arc::clone(&rt);
+        win.on_ag_login_clicked(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_toast_title("Google Sign-In".into());
+                w.set_toast_msg("Opening Google Sign-In in your browser...".into());
+                w.set_show_toast(true);
+            }
+            let weak_ev = weak.clone();
+            let st_ev = Arc::clone(&st);
+            rt_c.spawn(async move {
+                exthost_bridge::ExtHostBridge::trigger_google_login(move |ev| {
+                    let w_e = weak_ev.clone();
+                    let s_e = Arc::clone(&st_ev);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = w_e.upgrade() {
+                            let mut guard = s_e.lock().unwrap();
+                            push_output(&w, &mut guard, 1, ev, 0);
+                        }
+                    });
+                })
+                .await;
+            });
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_toggle_diff_clicked(move || {
+            let Some(w) = weak.upgrade() else { return; };
+            if w.get_diff_mode() {
+                w.set_diff_mode(false);
+                return;
+            }
+            let ws = st.lock().unwrap().workspace.clone();
+            let active_path = w.get_active_file_path().to_string();
+            let current = w.get_code_text().to_string();
+            let (left_title, orig) = git_manager::load_original_for_diff(&ws, &active_path);
+            let (rows, added, removed) = git_manager::compute_split_diff(&orig, &current);
+            let slint_rows: Vec<DiffRow> = rows
+                .into_iter()
+                .map(|r| DiffRow {
+                    left_line_no: r.left_line_no.into(),
+                    left_text: r.left_text.into(),
+                    left_kind: r.left_kind,
+                    right_line_no: r.right_line_no.into(),
+                    right_text: r.right_text.into(),
+                    right_kind: r.right_kind,
+                })
+                .collect();
+            let file_label = std::path::Path::new(&active_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Current");
+            w.set_diff_rows(std::rc::Rc::new(slint::VecModel::from(slint_rows)).into());
+            w.set_diff_left_title(left_title.into());
+            w.set_diff_right_title(format!("Modified ({file_label})").into());
+            w.set_diff_added_count(added);
+            w.set_diff_removed_count(removed);
+            w.set_diff_mode(true);
+        });
+    }
+    {
+        let weak = win.as_weak();
+        let st = Arc::clone(&state);
+        win.on_git_file_diff_clicked(move |rel| {
+            let Some(w) = weak.upgrade() else { return; };
+            let ws = st.lock().unwrap().workspace.clone();
+            let full_path = std::path::Path::new(&ws).join(rel.as_str());
+            let full_str = full_path.to_string_lossy().to_string();
+            let current = std::fs::read_to_string(&full_path).unwrap_or_default();
+            let (left_title, orig) = git_manager::load_original_for_diff(&ws, &full_str);
+            let (rows, added, removed) = git_manager::compute_split_diff(&orig, &current);
+            let slint_rows: Vec<DiffRow> = rows
+                .into_iter()
+                .map(|r| DiffRow {
+                    left_line_no: r.left_line_no.into(),
+                    left_text: r.left_text.into(),
+                    left_kind: r.left_kind,
+                    right_line_no: r.right_line_no.into(),
+                    right_text: r.right_text.into(),
+                    right_kind: r.right_kind,
+                })
+                .collect();
+            let file_label = std::path::Path::new(&full_str)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(rel.as_str());
+            w.set_diff_rows(std::rc::Rc::new(slint::VecModel::from(slint_rows)).into());
+            w.set_diff_left_title(left_title.into());
+            w.set_diff_right_title(format!("Modified ({file_label})").into());
+            w.set_diff_added_count(added);
+            w.set_diff_removed_count(removed);
+            w.set_diff_mode(true);
         });
     }
 
