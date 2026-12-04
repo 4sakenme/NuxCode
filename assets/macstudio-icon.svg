@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="tileGrad" x1="64" y1="96" x2="400" y2="456" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="glassHammer" x1="180" y1="120" x2="340" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#BAE6FD" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0.88"/>
+    </linearGradient>
+  </defs>
+  <!-- Peeking Linux Tux -->
+  <g transform="translate(278 46)">
+    <ellipse cx="102" cy="116" rx="70" ry="86" fill="#18181B"/>
+    <ellipse cx="98" cy="126" rx="46" ry="62" fill="#F8FAFC"/>
+    <circle cx="80" cy="86" r="10" fill="#0F172A"/>
+    <circle cx="116" cy="86" r="10" fill="#0F172A"/>
+    <circle cx="83" cy="83" r="3" fill="#FFFFFF"/>
+    <circle cx="119" cy="83" r="3" fill="#FFFFFF"/>
+    <path d="M78 104 C98 118 118 104 98 96 Z" fill="#F59E0B"/>
+    <ellipse cx="44" cy="110" rx="22" ry="12" transform="rotate(-18 44 110)" fill="#18181B"/>
+  </g>
+  <!-- Liquid Glass Blueprint Tile -->
+  <rect x="64" y="100" width="336" height="336" rx="76" fill="url(#tileGrad)" stroke="#BAE6FD" stroke-width="4" stroke-opacity="0.65"/>
+  <g stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="2">
+    <circle cx="232" cy="268" r="110"/>
+    <line x1="96" y1="168" x2="368" y2="168"/>
+    <line x1="96" y1="368" x2="368" y2="368"/>
+    <line x1="132" y1="132" x2="132" y2="404"/>
+    <line x1="332" y1="132" x2="332" y2="404"/>
+  </g>
+  <!-- Code Brackets -->
+  <path d="M160 220 L114 268 L160 316" stroke="#E0F2FE" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M304 220 L350 268 L304 316" stroke="#E0F2FE" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Liquid Glass Hammer -->
+  <g transform="rotate(26 232 268)">
+    <rect x="218" y="168" width="28" height="205" rx="14" fill="url(#glassHammer)"/>
+    <rect x="172" y="126" width="120" height="44" rx="16" fill="url(#glassHammer)"/>
+  </g>
+</svg>

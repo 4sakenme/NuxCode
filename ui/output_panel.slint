@@ -1,0 +1,252 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, GlassPanel, PillButton } from "theme.slint";
+
+export struct OutputLine {
+    timestamp: string,
+    text: string,
+    level: int, // 0=info, 1=warn, 2=error, 3=success, 4=cyan-step
+}
+
+export component OutputPanel inherits GlassPanel {
+    in-out property <int> active-channel: 0; // 0=Build, 1=Sim/PTY, 2=LSP, 3=App
+    in-out property <string> filter-text;
+    in-out property <string> pty-input;
+    in-out property <bool> pty-mask-password: false;
+    changed pty-mask-password => {
+        if self.pty-mask-password {
+            pty-field.focus();
+        }
+    }
+    in property <string> pty-progress-text: "";
+    in property <float> pty-progress-pct: -1.0;
+    in property <[OutputLine]> lines;
+    in property <string> output-text: "";
+    private property <bool> stick-to-bottom: true;
+
+    changed output-text => {
+        if (root.stick-to-bottom) {
+            log-scroll.viewport-y = Math.min(0px, log-scroll.visible-height - log-scroll.viewport-height);
+        }
+    }
+    changed active-channel => {
+        root.stick-to-bottom = true;
+        log-scroll.viewport-y = Math.min(0px, log-scroll.visible-height - log-scroll.viewport-height);
+    }
+
+    callback channel-changed(int);
+    callback clear-clicked;
+    callback close-clicked;
+    callback pty-send-input(string);
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 7px;
+
+        // Channel Tabs + Clear + Hide
+        HorizontalLayout {
+            height: 28px;
+            spacing: 6px;
+
+            for ch[idx] in ["Build", "Terminal", "LSP", "App"]: PillButton {
+                label: ch;
+                active: root.active-channel == idx;
+                clicked => {
+                    root.active-channel = idx;
+                    root.channel-changed(idx);
+                }
+            }
+
+            Rectangle { horizontal-stretch: 1; }
+
+            PillButton { label: "Clear"; clicked => { root.clear-clicked(); } }
+            PillButton { label: "Hide"; clicked => { root.close-clicked(); } }
+        }
+
+        // Streamed Log / Kitty-Style Terminal Output
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: root.active-channel == 1 ? #1F2937 : Theme.border-color;
+            background: root.active-channel == 1 ? #0D1117 : Theme.editor-bg;
+
+            log-scroll := ScrollView {
+                width: 100%;
+                height: 100%;
+                viewport-width: self.visible-width;
+                viewport-height: Math.max(self.visible-height, log-layout.preferred-height);
+                scrolled => {
+                    root.stick-to-bottom = self.viewport-y <= (self.visible-height - self.viewport-height) + 20px;
+                }
+
+                FocusScope {
+                    width: log-scroll.visible-width;
+                    height: Math.max(log-scroll.visible-height, log-layout.preferred-height);
+                    capture-key-pressed(event) => {
+                        if (event.modifiers.control && event.modifiers.shift && (event.text == "c" || event.text == "C")) {
+                            log-view.copy();
+                            return accept;
+                        }
+                        return reject;
+                    }
+
+                    log-layout := VerticalLayout {
+                        padding: 8px;
+                        alignment: start;
+
+                        log-view := TextInput {
+                            width: 100%;
+                            height: self.preferred-height;
+                            read-only: true;
+                            single-line: false;
+                            wrap: word-wrap;
+                            font-family: "JetBrainsMono Nerd Font";
+                            font-size: root.active-channel == 1 ? 11.5px : 11px;
+                            color: root.active-channel == 1 ? #E6EDF3 : Theme.editor-text;
+                            selection-background-color: #007AFF55;
+                            selection-foreground-color: root.active-channel == 1 ? #FFFFFF : Theme.editor-text;
+                            text: root.output-text;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Kitty / Linux-Style Live Download Progress Bar
+        if root.pty-progress-pct >= 0.0 || root.pty-progress-text != "": Rectangle {
+            height: 30px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border-color;
+            background: Theme.elevated-bg;
+
+            VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                spacing: 4px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.pty-progress-text;
+                        font-family: "JetBrainsMono Nerd Font";
+                        font-size: 10.5px;
+                        color: Theme.text-primary;
+                        overflow: elide;
+                    }
+                    if root.pty-progress-pct >= 0.0: Text {
+                        text: Math.round(root.pty-progress-pct * 100) + "%";
+                        font-family: "JetBrainsMono Nerd Font";
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                    }
+                }
+
+                Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.subtle-bg;
+
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        height: 100%;
+                        width: parent.width * Math.max(0.04, Math.min(1.0, root.pty-progress-pct < 0.0 ? 0.15 : root.pty-progress-pct));
+                        border-radius: 3px;
+                        background: Theme.accent;
+                        animate width { duration: 120ms; }
+                    }
+                }
+            }
+        }
+
+        // Embedded In-App PTY Input Bar (Enter bash commands OR [sudo] password!)
+        HorizontalLayout {
+            height: 30px;
+            spacing: 6px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 8px;
+                border-width: root.pty-mask-password ? 1.5px : 1px;
+                border-color: root.pty-mask-password ? Theme.accent : Theme.border-color;
+                background: root.pty-mask-password ? Theme.accent-soft : Theme.elevated-bg;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 6px;
+
+                    Text {
+                        text: root.pty-mask-password ? "Password >" : "$";
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+
+                        if root.pty-input == "": Text {
+                            x: 0px;
+                            width: 100%;
+                            height: 100%;
+                            text: root.pty-mask-password ? "Enter password (hidden)..." : "Run command...";
+                            font-size: 11.5px;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        FocusScope {
+                            width: 100%;
+                            height: 100%;
+                            capture-key-pressed(event) => {
+                                if (event.modifiers.control && event.modifiers.shift && (event.text == "v" || event.text == "V")) {
+                                    pty-field.paste();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+
+                            pty-field := TextInput {
+                                width: 100%;
+                                height: 100%;
+                                text <=> root.pty-input;
+                                input-type: root.pty-mask-password ? InputType.password : InputType.text;
+                                font-size: 11.5px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accepted => {
+                                    root.pty-send-input(root.pty-input);
+                                    root.pty-input = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            PillButton {
+                label: root.pty-mask-password ? "Password: ON" : "Password";
+                active: root.pty-mask-password;
+                clicked => { root.pty-mask-password = !root.pty-mask-password; }
+            }
+
+            PillButton {
+                label: "Send";
+                primary: true;
+                clicked => {
+                    root.pty-send-input(root.pty-input);
+                    root.pty-input = "";
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,1492 @@
+import { ListView, Palette, ScrollView } from "std-widgets.slint";
+import { Theme, GlassPanel, PillButton, IconButton } from "theme.slint";
+import {
+    NavigatorPane, FileItem, GitChangeItem, BookmarkItem,
+    SearchResultItem, IssueItem, TestCaseItem, BuildHistoryItem
+} from "navigator.slint";
+import { EditorPane, EditorTab, BreadcrumbSegment, SiblingEntry, CompletionEntry } from "editor.slint";
+import { SimulatorPane } from "simulator.slint";
+import { OutputPanel, OutputLine } from "output_panel.slint";
+import { WelcomeScreen, RecentItem } from "welcome.slint";
+import { SettingsModal } from "settings_modal.slint";
+
+export struct McpLogItem {
+    text: string,
+}
+
+export component MainWindow inherits Window {
+    title: "NuxCode";
+    preferred-width: 1520px;
+    preferred-height: 920px;
+    min-width: 1080px;
+    min-height: 700px;
+    background: Theme.canvas-bg;
+
+    // Theme & Custom Syntax Sync
+    in-out property <int> theme-preset <=> Theme.theme-preset;
+    in-out property <int> accent-index <=> Theme.accent-index;
+    in-out property <float> glass-opacity <=> Theme.glass-opacity;
+    in-out property <int> icon-pack <=> Theme.icon-pack;
+    in-out property <int> editor-font-size <=> Theme.editor-font-size;
+    in-out property <int> tab-size <=> Theme.tab-size;
+    in-out property <float> beam-progress <=> Theme.beam-progress;
+    in-out property <int> syntax-keyword-idx <=> Theme.syntax-keyword-idx;
+    in-out property <int> syntax-type-idx <=> Theme.syntax-type-idx;
+    in-out property <int> syntax-string-idx <=> Theme.syntax-string-idx;
+    in-out property <int> syntax-func-idx <=> Theme.syntax-func-idx;
+    in-out property <int> syntax-comment-idx <=> Theme.syntax-comment-idx;
+    in-out property <color> syntax-keyword <=> Theme.syntax-keyword;
+    in-out property <color> syntax-type <=> Theme.syntax-type;
+    in-out property <color> syntax-string <=> Theme.syntax-string;
+    in-out property <color> syntax-func <=> Theme.syntax-func;
+    in-out property <color> syntax-comment <=> Theme.syntax-comment;
+
+    in property <image> custom-wallpaper;
+    in property <bool> has-custom-wallpaper: false;
+    in property <string> wallpaper-path;
+
+    changed theme-preset => {
+        Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => {
+        Palette.color-scheme = Theme.dark-mode ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Workspace Mode & Visibility
+    in-out property <bool> has-active-project: false;
+    in-out property <bool> show-nav: true;
+    in-out property <bool> show-sim: true;
+    in-out property <bool> show-ai: true;
+    in-out property <bool> show-output: false;
+
+    // Resizable Pane Dimensions
+    in-out property <length> nav-width: 268px;
+    in-out property <length> sim-width: 356px;
+    in-out property <length> ai-width: 266px;
+    in-out property <length> output-height: 205px;
+
+    // Status & Breadcrumbs
+    in property <string> active-rel-path: "Sources/HelloWorldMacStudio/ContentView.swift";
+    in property <string> status-pill-text: "NuxCode | Ready";
+    in property <string> jump-path: "HelloWorldMacStudio > Sources > ContentView.swift";
+    in property <[BreadcrumbSegment]> breadcrumb-segments;
+    in-out property <bool> sibling-picker-open: false;
+    in property <length> sibling-picker-x: 10px;
+    in property <[SiblingEntry]> sibling-entries;
+    in property <string> ghost-suffix: "";
+    in property <[CompletionEntry]> completions;
+    in-out property <bool> completion-open: false;
+    in-out property <int> completion-selected: 0;
+    in property <int> inline-diag-line: 0;
+    in property <int> inline-diag-line-len: 0;
+    in property <int> inline-diag-col-start: 0;
+    in property <int> inline-diag-col-len: 0;
+    in property <string> inline-diag-message: "";
+    in property <bool> inline-diag-is-error: true;
+    in property <string> inline-diag-fix-label: "";
+    in-out property <int> editor-focus-seq: 0;
+    in-out property <int> editor-focus-offset: -1;
+    in property <bool> is-building: false;
+
+    // Navigator, Editor & Welcome
+    in property <[FileItem]> files;
+    in property <string> active-file-path;
+    in-out property <string> filter-text;
+    in property <[EditorTab]> tabs;
+    in-out property <string> code-text;
+    in property <string> line-numbers: "1";
+    in property <string> layer-plain;
+    in property <string> layer-keywords;
+    in property <string> layer-types;
+    in property <string> layer-strings;
+    in property <string> layer-funcs;
+    in property <string> layer-comments;
+    in property <int> error-count: 0;
+    in property <int> warning-count: 0;
+    in property <[RecentItem]> recent-projects;
+    in-out property <int> active-nav-tab: 0;
+    in-out property <bool> show-ignored-files: false;
+    in-out property <bool> show-app-menu: false;
+    in property <string> project-title: "WORKSPACE";
+    in-out property <string> selected-node-path: "";
+    in-out property <int> inline-mode: 0;
+    in-out property <string> inline-text: "";
+    in-out property <string> inline-target-label: "";
+
+    // Right-Click Context Menu
+    in-out property <bool> show-ctx-menu: false;
+    in-out property <length> ctx-x: 0px;
+    in-out property <length> ctx-y: 0px;
+    in-out property <string> ctx-path: "";
+    in-out property <string> ctx-name: "";
+    in-out property <bool> ctx-is-dir: false;
+    in property <bool> has-clipboard-item: false;
+
+    // Navigator Tabs 1-7 Properties
+    in property <bool> git-is-repo: false;
+    in property <string> git-branch: "main";
+    in property <string> git-remote-origin: "";
+    in property <int> git-ahead: 0;
+    in property <int> git-behind: 0;
+    in property <string> git-gh-user: "4sakenme";
+    in property <[GitChangeItem]> git-changes;
+    in property <string> git-status-msg: "Ready";
+    in-out property <string> git-remote-url;
+    in-out property <string> git-commit-msg;
+    in-out property <string> git-branch-input;
+    in property <[BookmarkItem]> bookmarks;
+    in-out property <string> search-query;
+    in-out property <string> replace-query;
+    in property <[SearchResultItem]> search-results;
+    in property <[IssueItem]> issues;
+    in property <[TestCaseItem]> test-cases;
+    in property <bool> is-testing: false;
+    in property <string> metric-agent-sim: "Standby";
+    in property <string> metric-xtool: "Ready (v1.24.0)";
+    in property <string> metric-ram: "N/A";
+    in property <string> metric-device: "iPhone 16 Pro";
+    in property <[BuildHistoryItem]> build-history;
+
+    // Output & Embedded PTY
+    in-out property <int> output-channel: 0;
+    in-out property <string> output-filter;
+    in-out property <bool> pty-mask-password: false;
+    in property <string> pty-progress-text: "";
+    in property <float> pty-progress-pct: -1.0;
+    in property <[OutputLine]> output-lines;
+    in property <string> output-text: "";
+
+    // Simulator
+    in-out property <int> device-index: 1;
+    in property <bool> sim-running: false;
+    in property <bool> sim-needs-setup: true;
+    in property <bool> sim-setting-up: false;
+    in property <string> sim-status-msg: "Runtime setup required (~8 GB)";
+    in property <image> sim-frame;
+    in property <bool> has-sim-frame: false;
+    in-out property <bool> sim-dark: false;
+
+    // AI & MCP
+    in property <[McpLogItem]> mcp-logs;
+    in-out property <string> ai-input;
+
+    // Settings Modal
+    in-out property <bool> show-settings-modal: false;
+    in-out property <int> settings-category: 0;
+    in property <string> mcp-test-status: "Ready — 10 tools (xtool, agent-sim, SwiftUI skills)";
+
+    // Apple ID & Auto-Download Darwin SDK Modal
+    in-out property <bool> show-auth-modal: false;
+    in property <bool> auth-logged-in: false;
+    in property <string> auth-dev-name: "Developer";
+    in property <string> auth-status-text: "Logged out";
+    in property <string> auth-status-text-raw: "Logged out";
+    in-out property <bool> auth-reveal-email: false;
+    in property <bool> sdk-installed: false;
+    in property <string> sdk-status-text: "Not installed";
+    in property <string> sdk-target-dir: "~/.xtool/cache";
+    in property <bool> sdk-downloading: false;
+    in-out property <bool> auth-mode-key: false;
+    in-out property <string> auth-username;
+    in-out property <string> auth-password;
+    in-out property <string> auth-2fa-code;
+    in-out property <bool> auth-needs-2fa: false;
+    in property <string> auth-console-text: "Ready. Use xtool auth login to authenticate your Apple ID.";
+    in-out property <bool> show-aria2-panel: false;
+    in-out property <string> aria2-url: "https://download.developer.apple.com/Developer_Tools/Xcode_27.2/Xcode_27.2.xip";
+    in-out property <string> aria2-cookie: "";
+    in property <float> aria2-progress-pct: -1.0;
+    in property <string> aria2-progress-text: "";
+    in property <bool> has-partial-xip: false;
+
+    // New Project & Clone Git Repo Modals
+    in-out property <bool> show-new-proj-modal: false;
+    in-out property <int> new-proj-template: 0; // 0=SwiftUI iOS, 1=Python, 2=C++20, 3=Rust, 4=TS/JS, 5=Blank
+    in-out property <string> new-proj-name: "MyLiquidGlassApp";
+    in-out property <string> new-proj-dir: "/home/kuro/Projects";
+    in-out property <bool> show-clone-modal: false;
+    in-out property <string> clone-url: "";
+    in-out property <string> clone-dest-dir: "/home/kuro/Projects";
+    in property <string> clone-status-text: "";
+    in property <bool> is-cloning: false;
+
+    // Toast
+    in property <string> toast-title;
+    in property <string> toast-msg;
+    in-out property <bool> show-toast: false;
+
+    // Callbacks
+    callback window-close;
+    callback window-minimize;
+    callback window-maximize;
+    callback run-clicked;
+    callback stop-clicked;
+    callback open-folder-clicked;
+    callback close-project-clicked;
+    callback open-recent-clicked(string);
+    callback new-project-created(string, string, int);
+    callback file-clicked(string);
+    callback folder-toggled(string);
+    callback collapse-all-clicked;
+    callback toggle-ignored-clicked;
+    callback new-file-clicked;
+    callback new-folder-clicked;
+    callback import-into-folder-clicked;
+    callback inline-submitted(int, string);
+    callback drag-move-by-index(int, int);
+    callback ctx-action(string, string);
+    callback filter-changed(string);
+    callback nav-tab-changed(int);
+    callback git-refresh-clicked;
+    callback git-init-clicked;
+    callback git-publish-clicked;
+    callback git-clone-clicked(string);
+    callback git-link-remote-clicked(string);
+    callback git-stage-clicked(string);
+    callback git-unstage-clicked(string);
+    callback git-discard-clicked(string);
+    callback git-file-diff-clicked(string);
+    callback git-commit-clicked(string);
+    callback git-push-clicked;
+    callback git-pull-clicked;
+    callback git-sync-clicked;
+    callback git-switch-branch-clicked(string);
+    callback add-bookmark-clicked;
+    callback remove-bookmark-clicked(int);
+    callback search-submitted(string);
+    callback replace-all-clicked(string, string);
+    callback scan-issues-clicked;
+    callback run-tests-clicked;
+    callback refresh-metrics-clicked;
+    callback tab-clicked(string);
+    callback tab-closed(string);
+    callback code-edited(string, int);
+    callback save-clicked;
+    callback apply-hex-color(int, string);
+    callback breadcrumb-clicked(string, length);
+    callback sibling-picked(string);
+    callback completion-accepted(int, int);
+    callback inline-fix-clicked;
+    callback editor-shortcut(string, int);
+
+    public function focus-editor-at(offset: int) {
+        root.editor-focus-offset = offset;
+        root.editor-focus-seq += 1;
+    }
+    callback output-channel-changed(int);
+    callback output-clear-clicked;
+    callback pty-send-input(string);
+    callback device-changed(int);
+    callback boot-sim-clicked;
+    callback capture-sim-clicked;
+    callback approve-sim-setup-clicked;
+    callback recheck-sim-clicked;
+    callback sim-tap(int, int);
+    callback sim-swipe(int, int, int, int, int);
+    callback sim-press-home-clicked;
+    callback sim-toggle-appearance-clicked;
+    callback mcp-tool-clicked(string);
+    callback ai-command-submitted(string);
+    callback open-auth-modal;
+    callback auth-login-clicked(string, string, bool);
+    callback auth-submit-2fa(string);
+    callback auth-logout-clicked;
+    callback sdk-auto-download-clicked;
+    callback sdk-change-folder-clicked;
+    callback sdk-install-clicked;
+    callback aria2-grab-cookie-clicked;
+    callback aria2-start-clicked(string, string);
+    callback aria2-resume-clicked(string, string);
+    callback open-clone-modal;
+    callback browse-new-proj-dir-clicked;
+    callback browse-clone-dir-clicked;
+    callback clone-modal-submitted(string, string);
+    callback settings-changed;
+    callback choose-wallpaper-clicked;
+    callback clear-wallpaper-clicked;
+    callback copy-mcp-json-clicked;
+    callback test-mcp-server-clicked;
+
+    // Optional Custom Wallpaper Layer (on top of GLSL Shader, behind Liquid Glass panels)
+    if root.has-custom-wallpaper: Image {
+        width: 100%;
+        height: 100%;
+        source: root.custom-wallpaper;
+        image-fit: cover;
+    }
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        // 1. Top Floating Toolbar (44px)
+        GlassPanel {
+            height: 44px;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+
+                    Rectangle {
+                        height: 30px;
+                        y: 7px;
+                        border-radius: 9px;
+                        background: root.show-app-menu ? Theme.accent-soft : (appmenu-ta.has-hover ? Theme.subtle-bg : transparent);
+                        animate background { duration: 140ms; }
+
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 8px;
+                            spacing: 6px;
+
+                            Image {
+                                source: Theme.dark-mode
+                                    ? @image-url("../assets/macstudio-dark.png")
+                                    : @image-url("../assets/macstudio-light.png");
+                                width: 22px;
+                                height: 22px;
+                                y: (parent.height - self.height) / 2;
+                            }
+
+                            Text { text: "NuxCode ▾"; font-size: 13.5px; font-weight: 700; color: root.show-app-menu ? Theme.accent : Theme.text-primary; vertical-alignment: center; }
+                        }
+
+                        appmenu-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.show-ctx-menu = false;
+                                root.show-app-menu = !root.show-app-menu;
+                            }
+                        }
+                    }
+
+                    if root.has-active-project: Text {
+                        text: "/ " + root.active-rel-path;
+                        font-size: 11.5px;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                // Center Liquid Glass Status Pill with Animated Beam Trail
+                Rectangle {
+                    height: 28px;
+                    y: 8px;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: Theme.elevated-bg;
+                    clip: true;
+
+                    // Beam Trail Light Sweep
+                    Rectangle {
+                        x: (parent.width + 80px) * Theme.beam-progress - 80px;
+                        y: 0px;
+                        width: 80px;
+                        height: parent.height;
+                        background: @linear-gradient(90deg, transparent 0%, Theme.accent-soft 50%, transparent 100%);
+                        opacity: 0.7;
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 8px;
+
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 4px;
+                            background: root.is-building ? Theme.warning : (root.sim-running ? Theme.success : Theme.accent);
+                        }
+
+                        Text {
+                            text: root.status-pill-text;
+                            font-size: 11.5px;
+                            font-weight: 500;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                // Right Controls
+                HorizontalLayout {
+                    spacing: 6px;
+                    padding-top: 8px;
+
+                    if root.has-active-project: IconButton { icon: @image-url("icons/close-project.svg"); clicked => { root.close-project-clicked(); } }
+                    if root.has-active-project: IconButton { icon: @image-url("icons/panel-left.svg"); active: root.show-nav; clicked => { root.show-nav = !root.show-nav; } }
+                    if root.has-active-project: IconButton { icon: @image-url("icons/terminal.svg"); active: root.show-output; clicked => { root.show-output = !root.show-output; } }
+                    if root.has-active-project: IconButton { icon: @image-url("icons/iphone.svg"); active: root.show-sim; clicked => { root.show-sim = !root.show-sim; } }
+                    if root.has-active-project: IconButton { icon: @image-url("icons/panel-right.svg"); active: root.show-ai; clicked => { root.show-ai = !root.show-ai; } }
+
+                    IconButton { icon: @image-url("icons/settings.svg"); active: root.show-settings-modal; clicked => { root.show-settings-modal = true; } }
+
+                    PillButton {
+                        label: root.auth-logged-in ? root.auth-dev-name : "Apple ID";
+                        icon: @image-url("icons/user.svg");
+                        has-icon: true;
+                        active: root.auth-logged-in;
+                        clicked => { root.open-auth-modal(); }
+                    }
+
+                    PillButton {
+                        label: Theme.dark-mode ? "Obsidian" : "Daylight";
+                        icon: Theme.dark-mode ? @image-url("icons/moon.svg") : @image-url("icons/sun.svg");
+                        has-icon: true;
+                        clicked => {
+                            root.theme-preset = Theme.dark-mode ? 0 : 1;
+                            root.settings-changed();
+                        }
+                    }
+
+                    // Top-Bar MCP Connected Status Pill
+                    Rectangle {
+                        height: 28px;
+                        y: 8px;
+                        border-radius: 14px;
+                        border-width: 1px;
+                        border-color: mcp-pill-ta.has-hover ? #22C55E : Theme.border-color;
+                        background: mcp-pill-ta.has-hover ? #22C55E22 : Theme.elevated-bg;
+                        animate background { duration: 150ms; }
+                        animate border-color { duration: 150ms; }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 3.5px;
+                                background: #22C55E;
+                            }
+                            Text {
+                                text: "MCP: Ready";
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        mcp-pill-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.settings-category = 2;
+                                root.show-settings-modal = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2A. Welcome Screen
+        if !root.has-active-project: WelcomeScreen {
+            vertical-stretch: 1;
+            recent-projects: root.recent-projects;
+            auth-summary: root.auth-logged-in ? "Logged in ✓" : "Logged out";
+            sim-summary: root.sim-status-msg;
+            new-project-clicked => { root.show-new-proj-modal = true; }
+            open-folder-clicked => { root.open-folder-clicked(); }
+            clone-repo-clicked => { root.open-clone-modal(); }
+            open-recent(p) => { root.open-recent-clicked(p); }
+            open-auth-clicked => { root.open-auth-modal(); }
+            open-sim-setup-clicked => {
+                root.has-active-project = true;
+                root.show-sim = true;
+            }
+            open-settings-clicked => { root.show-settings-modal = true; }
+        }
+
+        // 2B. Resizable Multi-Pane IDE Workspace
+        if root.has-active-project: HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            if root.show-nav: NavigatorPane {
+                width: root.nav-width;
+                files: root.files;
+                active-file-path: root.active-file-path;
+                filter-text <=> root.filter-text;
+                active-tab <=> root.active-nav-tab;
+                show-ignored-files <=> root.show-ignored-files;
+                project-title: root.project-title;
+                selected-node-path <=> root.selected-node-path;
+                inline-mode <=> root.inline-mode;
+                inline-text <=> root.inline-text;
+                inline-target-label <=> root.inline-target-label;
+                is-building: root.is-building;
+                git-is-repo: root.git-is-repo;
+                git-branch: root.git-branch;
+                git-remote-origin: root.git-remote-origin;
+                git-ahead: root.git-ahead;
+                git-behind: root.git-behind;
+                git-gh-user: root.git-gh-user;
+                git-changes: root.git-changes;
+                git-status-msg: root.git-status-msg;
+                git-remote-url <=> root.git-remote-url;
+                git-commit-msg <=> root.git-commit-msg;
+                git-branch-input <=> root.git-branch-input;
+                bookmarks: root.bookmarks;
+                search-query <=> root.search-query;
+                replace-query <=> root.replace-query;
+                search-results: root.search-results;
+                issues: root.issues;
+                error-count: root.error-count;
+                warning-count: root.warning-count;
+                test-cases: root.test-cases;
+                is-testing: root.is-testing;
+                metric-agent-sim: root.metric-agent-sim;
+                metric-xtool: root.metric-xtool;
+                metric-ram: root.metric-ram;
+                metric-device: root.metric-device;
+                build-history: root.build-history;
+                window-close => { root.window-close(); }
+                window-minimize => { root.window-minimize(); }
+                window-maximize => { root.window-maximize(); }
+                run-clicked => { root.run-clicked(); }
+                stop-clicked => { root.stop-clicked(); }
+                open-folder-clicked => { root.open-folder-clicked(); }
+                new-project-clicked => { root.show-new-proj-modal = true; }
+                file-clicked(p) => { root.file-clicked(p); }
+                folder-toggled(p) => { root.folder-toggled(p); }
+                collapse-all-clicked => { root.collapse-all-clicked(); }
+                toggle-ignored-clicked => { root.toggle-ignored-clicked(); }
+                new-file-clicked => { root.new-file-clicked(); }
+                new-folder-clicked => { root.new-folder-clicked(); }
+                import-into-folder-clicked => { root.import-into-folder-clicked(); }
+                inline-submitted(m, t) => { root.inline-submitted(m, t); }
+                drag-move-by-index(from, to) => { root.drag-move-by-index(from, to); }
+                file-context-menu-requested(p, n, is-d, cx, cy) => {
+                    root.show-app-menu = false;
+                    root.ctx-path = p;
+                    root.ctx-name = n;
+                    root.ctx-is-dir = is-d;
+                    root.ctx-x = cx;
+                    root.ctx-y = cy;
+                    root.show-ctx-menu = true;
+                }
+                filter-changed(q) => { root.filter-changed(q); }
+                nav-tab-changed(t) => { root.nav-tab-changed(t); }
+                git-refresh-clicked => { root.git-refresh-clicked(); }
+                git-init-clicked => { root.git-init-clicked(); }
+                git-publish-clicked => { root.git-publish-clicked(); }
+                git-clone-clicked(u) => { root.git-clone-clicked(u); }
+                git-link-remote-clicked(u) => { root.git-link-remote-clicked(u); }
+                git-stage-clicked(p) => { root.git-stage-clicked(p); }
+                git-unstage-clicked(p) => { root.git-unstage-clicked(p); }
+                git-discard-clicked(p) => { root.git-discard-clicked(p); }
+                git-file-diff-clicked(p) => { root.git-file-diff-clicked(p); }
+                git-commit-clicked(m) => { root.git-commit-clicked(m); }
+                git-push-clicked => { root.git-push-clicked(); }
+                git-pull-clicked => { root.git-pull-clicked(); }
+                git-sync-clicked => { root.git-sync-clicked(); }
+                git-switch-branch-clicked(b) => { root.git-switch-branch-clicked(b); }
+                add-bookmark-clicked => { root.add-bookmark-clicked(); }
+                remove-bookmark-clicked(i) => { root.remove-bookmark-clicked(i); }
+                search-submitted(q) => { root.search-submitted(q); }
+                replace-all-clicked(f, r) => { root.replace-all-clicked(f, r); }
+                scan-issues-clicked => { root.scan-issues-clicked(); }
+                run-tests-clicked => { root.run-tests-clicked(); }
+                refresh-metrics-clicked => { root.refresh-metrics-clicked(); }
+            }
+
+            if root.show-nav: Rectangle {
+                width: 8px;
+                Rectangle { x: 3px; y: (parent.height - 44px) / 2; width: 2px; height: 44px; border-radius: 1px; background: r1-ta.has-hover || r1-ta.pressed ? Theme.accent : Theme.border-color; }
+                r1-ta := TouchArea {
+                    mouse-cursor: col-resize;
+                    moved => {
+                        if self.pressed {
+                            root.nav-width = Math.max(200px, Math.min(420px, root.nav-width + (self.mouse-x - self.pressed-x)));
+                        }
+                    }
+                }
+            }
+
+            // Center Column: Editor + Collapsible Bottom Output & Embedded PTY
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 0px;
+
+                editor-pane := EditorPane {
+                    vertical-stretch: 1;
+                    min-width: 300px;
+                    tabs: root.tabs;
+                    active-file-path: root.active-file-path;
+                    jump-path: root.jump-path;
+                    breadcrumb-segments: root.breadcrumb-segments;
+                    sibling-picker-open <=> root.sibling-picker-open;
+                    sibling-picker-x: root.sibling-picker-x;
+                    sibling-entries: root.sibling-entries;
+                    code-text <=> root.code-text;
+                    line-numbers: root.line-numbers;
+                    layer-plain: root.layer-plain;
+                    layer-keywords: root.layer-keywords;
+                    layer-types: root.layer-types;
+                    layer-strings: root.layer-strings;
+                    layer-funcs: root.layer-funcs;
+                    layer-comments: root.layer-comments;
+                    error-count: root.error-count;
+                    warning-count: root.warning-count;
+                    ghost-suffix: root.ghost-suffix;
+                    completions: root.completions;
+                    completion-open <=> root.completion-open;
+                    completion-selected <=> root.completion-selected;
+                    inline-diag-line: root.inline-diag-line;
+                    inline-diag-line-len: root.inline-diag-line-len;
+                    inline-diag-col-start: root.inline-diag-col-start;
+                    inline-diag-col-len: root.inline-diag-col-len;
+                    inline-diag-message: root.inline-diag-message;
+                    inline-diag-is-error: root.inline-diag-is-error;
+                    inline-diag-fix-label: root.inline-diag-fix-label;
+                    focus-seq: root.editor-focus-seq;
+                    focus-offset: root.editor-focus-offset;
+                    tab-clicked(p) => { root.tab-clicked(p); }
+                    tab-closed(p) => { root.tab-closed(p); }
+                    code-edited(c, off) => { root.code-edited(c, off); }
+                    save-clicked => { root.save-clicked(); }
+                    breadcrumb-clicked(dir, x) => { root.breadcrumb-clicked(dir, x); }
+                    sibling-picked(p) => { root.sibling-picked(p); }
+                    completion-accepted(idx, off) => { root.completion-accepted(idx, off); }
+                    inline-fix-clicked => { root.inline-fix-clicked(); }
+                    editor-shortcut(act, off) => { root.editor-shortcut(act, off); }
+                }
+
+                if root.show-output: Rectangle {
+                    height: 8px;
+                    Rectangle { x: (parent.width - 44px) / 2; y: 3px; width: 44px; height: 2px; border-radius: 1px; background: ro-ta.has-hover || ro-ta.pressed ? Theme.accent : Theme.border-color; }
+                    ro-ta := TouchArea {
+                        mouse-cursor: row-resize;
+                        moved => {
+                            if self.pressed {
+                                root.output-height = Math.max(140px, Math.min(380px, root.output-height - (self.mouse-y - self.pressed-y)));
+                            }
+                        }
+                    }
+                }
+
+                if root.show-output: OutputPanel {
+                    height: root.output-height;
+                    animate height { duration: 220ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    active-channel <=> root.output-channel;
+                    filter-text <=> root.output-filter;
+                    pty-mask-password <=> root.pty-mask-password;
+                    pty-progress-text: root.pty-progress-text;
+                    pty-progress-pct: root.pty-progress-pct;
+                    lines: root.output-lines;
+                    output-text: root.output-text;
+                    channel-changed(ch) => { root.output-channel-changed(ch); }
+                    clear-clicked => { root.output-clear-clicked(); }
+                    close-clicked => { root.show-output = false; }
+                    pty-send-input(txt) => { root.pty-send-input(txt); }
+                }
+            }
+
+            if root.show-sim: Rectangle {
+                width: 8px;
+                Rectangle { x: 3px; y: (parent.height - 44px) / 2; width: 2px; height: 44px; border-radius: 1px; background: r2-ta.has-hover || r2-ta.pressed ? Theme.accent : Theme.border-color; }
+                r2-ta := TouchArea {
+                    mouse-cursor: col-resize;
+                    moved => {
+                        if self.pressed {
+                            root.sim-width = Math.max(300px, Math.min(500px, root.sim-width - (self.mouse-x - self.pressed-x)));
+                        }
+                    }
+                }
+            }
+
+            if root.show-sim: SimulatorPane {
+                width: root.sim-width;
+                device-index <=> root.device-index;
+                sim-running: root.sim-running;
+                sim-needs-setup: root.sim-needs-setup;
+                sim-setting-up: root.sim-setting-up;
+                sim-status-msg: root.sim-status-msg;
+                sim-frame: root.sim-frame;
+                has-sim-frame: root.has-sim-frame;
+                sim-dark <=> root.sim-dark;
+                device-changed(i) => { root.device-changed(i); }
+                boot-clicked => { root.boot-sim-clicked(); }
+                capture-clicked => { root.capture-sim-clicked(); }
+                approve-setup-clicked => { root.approve-sim-setup-clicked(); }
+                recheck-clicked => { root.recheck-sim-clicked(); }
+                tap-screen(x, y) => { root.sim-tap(x, y); }
+                swipe-screen(x1, y1, x2, y2, ms) => { root.sim-swipe(x1, y1, x2, y2, ms); }
+                press-home-clicked => { root.sim-press-home-clicked(); }
+                toggle-appearance-clicked => { root.sim-toggle-appearance-clicked(); }
+            }
+
+            if root.show-ai: Rectangle {
+                width: 8px;
+                Rectangle { x: 3px; y: (parent.height - 44px) / 2; width: 2px; height: 44px; border-radius: 1px; background: r3-ta.has-hover || r3-ta.pressed ? Theme.accent : Theme.border-color; }
+                r3-ta := TouchArea {
+                    mouse-cursor: col-resize;
+                    moved => {
+                        if self.pressed {
+                            root.ai-width = Math.max(230px, Math.min(420px, root.ai-width - (self.mouse-x - self.pressed-x)));
+                        }
+                    }
+                }
+            }
+
+            if root.show-ai: GlassPanel {
+                width: root.ai-width;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        height: 26px;
+                        spacing: 6px;
+                        Image { source: @image-url("icons/sparkles.svg"); width: 14px; height: 14px; y: (parent.height - self.height) / 2; colorize: Theme.accent; }
+                        Text { horizontal-stretch: 1; text: "AI & MCP Agent"; font-size: 12.5px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
+                        Rectangle {
+                            height: 20px;
+                            y: 3px;
+                            border-radius: 10px;
+                            background: Theme.accent-soft;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                Text { text: "macstudio --mcp"; font-size: 10px; font-weight: 600; color: Theme.accent; vertical-alignment: center; }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 5px;
+                        HorizontalLayout {
+                            spacing: 5px;
+                            PillButton { horizontal-stretch: 1; label: "snapshot"; clicked => { root.mcp-tool-clicked("snapshot"); } }
+                            PillButton { horizontal-stretch: 1; label: "screenshot"; clicked => { root.mcp-tool-clicked("screenshot"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 5px;
+                            PillButton { horizontal-stretch: 1; label: "tap"; clicked => { root.mcp-tool-clicked("tap"); } }
+                            PillButton { horizontal-stretch: 1; label: "xtool"; clicked => { root.mcp-tool-clicked("xtool"); } }
+                        }
+                    }
+
+                    ListView {
+                        vertical-stretch: 1;
+                        for msg in root.mcp-logs: Rectangle {
+                            border-radius: 9px;
+                            border-width: 1px;
+                            border-color: Theme.border-color;
+                            background: Theme.elevated-bg;
+                            HorizontalLayout {
+                                padding: 8px;
+                                Text { text: msg.text; font-size: 11px; color: Theme.text-secondary; wrap: word-wrap; }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        background: Theme.elevated-bg;
+
+                        HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 4px;
+                            spacing: 6px;
+                            TextInput {
+                                horizontal-stretch: 1;
+                                text <=> root.ai-input;
+                                font-size: 11.5px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accepted => { root.ai-command-submitted(self.text); }
+                            }
+                            IconButton { size: 26px; icon: @image-url("icons/send.svg"); active: true; clicked => { root.ai-command-submitted(root.ai-input); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Floating Toast Pill
+    if root.show-toast: Rectangle {
+        x: parent.width - self.width - 18px;
+        y: 62px;
+        width: 330px;
+        height: 36px;
+        border-radius: 18px;
+        border-width: 1px;
+        border-color: Theme.border-color;
+        background: Theme.elevated-bg;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000028;
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 10px;
+            spacing: 8px;
+            Rectangle { width: 8px; height: 8px; y: 14px; border-radius: 4px; background: Theme.accent; }
+            Text { text: root.toast-title; font-size: 11.5px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+            Text { horizontal-stretch: 1; text: root.toast-msg; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+            IconButton { size: 20px; icon: @image-url("icons/close.svg"); clicked => { root.show-toast = false; } }
+        }
+    }
+
+    // Settings Modal
+    if root.show-settings-modal: SettingsModal {
+        category <=> root.settings-category;
+        wallpaper-path: root.wallpaper-path;
+        mcp-test-status: root.mcp-test-status;
+        close-clicked => { root.show-settings-modal = false; }
+        settings-changed => { root.settings-changed(); }
+        apply-hex-color(target, hex) => { root.apply-hex-color(target, hex); }
+        choose-wallpaper-clicked => { root.choose-wallpaper-clicked(); }
+        clear-wallpaper-clicked => { root.clear-wallpaper-clicked(); }
+        copy-mcp-json-clicked => { root.copy-mcp-json-clicked(); }
+        test-mcp-server-clicked => { root.test-mcp-server-clicked(); }
+    }
+
+    // Apple Developer Account & Auto-Download Darwin SDK Modal (Zero Text Overlap!)
+    if root.show-auth-modal: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #080C1488;
+        TouchArea { }
+
+        GlassPanel {
+            width: 580px;
+            height: root.show-aria2-panel ? 720px : 600px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                alignment: start;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Image {
+                        source: Theme.dark-mode ? @image-url("../assets/macstudio-dark.png") : @image-url("../assets/macstudio-light.png");
+                        width: 38px;
+                        height: 38px;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text { text: "Apple Developer Account"; font-size: 16px; font-weight: 700; color: Theme.text-primary; }
+                        Text { text: "Sign in via xtool auth for Darwin SDK & iOS Signing"; font-size: 11.5px; color: Theme.text-secondary; }
+                    }
+                    IconButton { icon: @image-url("icons/close.svg"); clicked => { root.auth-reveal-email = false; root.show-auth-modal = false; } }
+                }
+
+                // Dynamic-Height Auth & SDK Status Cards (Zero Overlap!)
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        horizontal-stretch: 1.35;
+                        min-height: 86px;
+                        clip: true;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: root.auth-logged-in ? Theme.success : Theme.border-color;
+                        background: Theme.elevated-bg;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: "XTOOL AUTH";
+                                    font-size: 9.5px;
+                                    font-weight: 700;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                                if root.auth-logged-in: Rectangle {
+                                    height: 20px;
+                                    border-radius: 10px;
+                                    border-width: 1px;
+                                    border-color: Theme.border-color;
+                                    background: reveal-ta.has-hover ? Theme.accent-soft : Theme.subtle-bg;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        Text {
+                                            text: root.auth-reveal-email ? "👁 Hide" : "👁 Show";
+                                            font-size: 10px;
+                                            font-weight: 600;
+                                            color: root.auth-reveal-email ? Theme.accent : Theme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    reveal-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.auth-reveal-email = !root.auth-reveal-email; }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.auth-reveal-email ? root.auth-status-text-raw : root.auth-status-text;
+                                font-size: 11px;
+                                font-weight: 500;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 0.85;
+                        min-height: 86px;
+                        clip: true;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: root.sdk-installed ? Theme.success : Theme.border-color;
+                        background: root.sdk-installed ? Theme.success-soft : Theme.elevated-bg;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            Text { text: "DARWIN SWIFT SDK"; font-size: 9.5px; font-weight: 700; color: Theme.text-muted; }
+                            Text {
+                                text: root.sdk-status-text;
+                                font-size: 11.5px;
+                                font-weight: 700;
+                                color: root.sdk-installed ? Theme.success : Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                // Inline Auto-Provision Darwin Swift SDK Bar
+                if !root.sdk-installed: Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                    background: Theme.accent-soft;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 7px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: "Darwin SDK Target: " + root.sdk-target-dir;
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            PillButton { label: "Change Folder..."; clicked => { root.sdk-change-folder-clicked(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton {
+                                horizontal-stretch: 1;
+                                label: root.sdk-downloading ? "Watching for Xcode*.xip..." : "Download Darwin SDK (Default Browser)";
+                                primary: true;
+                                clicked => { root.sdk-auto-download-clicked(); }
+                            }
+                            PillButton {
+                                label: "Select Existing .xip File...";
+                                clicked => { root.sdk-install-clicked(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PillButton {
+                                horizontal-stretch: 1;
+                                label: root.show-aria2-panel ? "Hide 16-Thread aria2c Downloader ▴" : "Fast 16-Thread Download (aria2c) ▾";
+                                active: root.show-aria2-panel;
+                                clicked => { root.show-aria2-panel = !root.show-aria2-panel; }
+                            }
+                            if root.has-partial-xip: PillButton {
+                                label: "Resume .part";
+                                clicked => { root.aria2-resume-clicked(root.aria2-url, root.aria2-cookie); }
+                            }
+                        }
+
+                        if root.show-aria2-panel: VerticalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                height: 28px; border-radius: 8px; border-width: 1px; border-color: Theme.border-color; background: Theme.elevated-bg;
+                                HorizontalLayout {
+                                    padding-left: 8px; padding-right: 8px;
+                                    TextInput { text <=> root.aria2-url; font-size: 11px; color: Theme.text-primary; vertical-alignment: center; single-line: true; }
+                                    if root.aria2-url == "": Text { text: "Direct Xcode_*.xip URL..."; font-size: 10.5px; color: Theme.text-muted; vertical-alignment: center; }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 28px; border-radius: 8px; border-width: 1px; border-color: Theme.border-color; background: Theme.elevated-bg;
+                                    HorizontalLayout {
+                                        padding-left: 8px; padding-right: 8px;
+                                        TextInput { text <=> root.aria2-cookie; font-size: 11px; color: Theme.text-primary; vertical-alignment: center; single-line: true; }
+                                        if root.aria2-cookie == "": Text { text: "Cookie (ADCDownloadAuth=...)"; font-size: 10.5px; color: Theme.text-muted; vertical-alignment: center; }
+                                    }
+                                }
+                                PillButton { label: "Grab from Firefox"; clicked => { root.aria2-grab-cookie-clicked(); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PillButton {
+                                    horizontal-stretch: 1;
+                                    label: "Start Fast Download (16x)";
+                                    primary: true;
+                                    clicked => { root.aria2-start-clicked(root.aria2-url, root.aria2-cookie); }
+                                }
+                            }
+                            if root.aria2-progress-pct >= 0.0: VerticalLayout {
+                                spacing: 3px;
+                                Text { text: root.aria2-progress-text; font-family: "monospace"; font-size: 10.5px; color: Theme.text-primary; overflow: elide; }
+                                Rectangle {
+                                    height: 6px; border-radius: 3px; background: Theme.elevated-bg;
+                                    Rectangle {
+                                        x: 0px; y: 0px; height: 100%;
+                                        width: parent.width * Math.max(0.04, Math.min(1.0, root.aria2-progress-pct));
+                                        border-radius: 3px; background: Theme.accent;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    PillButton { label: "Apple ID Password"; active: !root.auth-mode-key; clicked => { root.auth-mode-key = false; } }
+                    PillButton { label: "App Store Connect API Key"; active: root.auth-mode-key; clicked => { root.auth-mode-key = true; } }
+                }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: Theme.elevated-bg;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        TextInput { text <=> root.auth-username; font-size: 12.5px; color: Theme.text-primary; vertical-alignment: center; single-line: true; }
+                    }
+                }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: Theme.elevated-bg;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        TextInput {
+                            text <=> root.auth-password;
+                            input-type: root.auth-mode-key ? InputType.text : InputType.password;
+                            font-size: 12.5px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                            single-line: true;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    PillButton { label: "Sign In with xtool"; primary: true; clicked => { root.auth-login-clicked(root.auth-username, root.auth-password, root.auth-mode-key); } }
+                    PillButton { label: "Sign Out"; clicked => { root.auth-logout-clicked(); } }
+                }
+
+                // 6-Digit iPhone 2FA Code Row
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: 9px;
+                        border-width: 1px;
+                        border-color: root.auth-needs-2fa ? Theme.accent : Theme.border-color;
+                        background: Theme.elevated-bg;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            TextInput {
+                                text <=> root.auth-2fa-code;
+                                font-size: 12.5px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accepted => { root.auth-submit-2fa(self.text); }
+                            }
+                        }
+                    }
+                    PillButton { y: 3px; label: "Verify 2FA Code"; primary: root.auth-needs-2fa; clicked => { root.auth-submit-2fa(root.auth-2fa-code); } }
+                }
+
+                // Clipped Scrollable Console
+                Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: Theme.subtle-bg;
+                    ScrollView {
+                        width: 100%;
+                        height: 100%;
+                        Text {
+                            width: parent.width - 20px;
+                            x: 10px;
+                            y: 8px;
+                            text: root.auth-console-text;
+                            font-size: 11px;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // New SwiftPM Project Modal (with Browse... & Live Full-Path Preview)
+    if root.show-new-proj-modal: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #080C1488;
+        TouchArea { }
+
+        GlassPanel {
+            width: 540px;
+            height: 318px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+                alignment: start;
+
+                HorizontalLayout {
+                    Text { horizontal-stretch: 1; text: "New Project"; font-size: 15px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+                    IconButton { icon: @image-url("icons/close.svg"); clicked => { root.show-new-proj-modal = false; } }
+                }
+
+                // Multi-Language Starter Template Pills
+                HorizontalLayout {
+                    spacing: 5px;
+                    for tmpl[idx] in ["SwiftUI iOS", "Python", "C++20", "Rust", "TS/JS", "Blank"]: PillButton {
+                        label: tmpl;
+                        active: root.new-proj-template == idx;
+                        clicked => { root.new-proj-template = idx; }
+                    }
+                }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: Theme.elevated-bg;
+                    HorizontalLayout { padding-left: 10px; padding-right: 10px; TextInput { text <=> root.new-proj-name; font-size: 12px; color: Theme.text-primary; vertical-alignment: center; single-line: true; } }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: 9px;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        background: Theme.elevated-bg;
+                        HorizontalLayout { padding-left: 10px; padding-right: 10px; TextInput { text <=> root.new-proj-dir; font-size: 12px; color: Theme.text-primary; vertical-alignment: center; single-line: true; } }
+                    }
+                    PillButton { y: 3px; label: "Browse..."; clicked => { root.browse-new-proj-dir-clicked(); } }
+                }
+
+                Text {
+                    text: "Project will be created at: " + root.new-proj-dir + "/" + root.new-proj-name;
+                    font-size: 11px;
+                    color: Theme.text-secondary;
+                    overflow: elide;
+                }
+
+                PillButton {
+                    label: "Create & Open Project";
+                    primary: true;
+                    clicked => {
+                        root.show-new-proj-modal = false;
+                        root.new-project-created(root.new-proj-dir, root.new-proj-name, root.new-proj-template);
+                    }
+                }
+            }
+        }
+    }
+
+    // Clone Git Repository Modal
+    if root.show-clone-modal: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #080C1488;
+        TouchArea { }
+
+        GlassPanel {
+            width: 500px;
+            height: 285px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+                alignment: start;
+
+                HorizontalLayout {
+                    Text { horizontal-stretch: 1; text: "Clone Git Repository"; font-size: 15px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+                    IconButton { icon: @image-url("icons/close.svg"); clicked => { root.show-clone-modal = false; } }
+                }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: Theme.elevated-bg;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        TextInput { text <=> root.clone-url; font-size: 12px; color: Theme.text-primary; vertical-alignment: center; single-line: true; }
+                        if root.clone-url == "": Text { text: "https://github.com/4sakenme/repo-name.git"; font-size: 11px; color: Theme.text-muted; vertical-alignment: center; }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: 9px;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        background: Theme.elevated-bg;
+                        HorizontalLayout { padding-left: 10px; padding-right: 10px; TextInput { text <=> root.clone-dest-dir; font-size: 12px; color: Theme.text-primary; vertical-alignment: center; single-line: true; } }
+                    }
+                    PillButton { y: 3px; label: "Browse..."; clicked => { root.browse-clone-dir-clicked(); } }
+                }
+
+                Text {
+                    text: "Will clone into: " + root.clone-dest-dir + " (repo subfolder)";
+                    font-size: 11px;
+                    color: Theme.text-secondary;
+                    overflow: elide;
+                }
+
+                if root.clone-status-text != "": Text {
+                    text: root.clone-status-text;
+                    font-size: 11px;
+                    color: Theme.accent;
+                    overflow: elide;
+                }
+
+                PillButton {
+                    label: root.is-cloning ? "Cloning..." : "Clone & Open Project";
+                    primary: true;
+                    clicked => { root.clone-modal-submitted(root.clone-url, root.clone-dest-dir); }
+                }
+            }
+        }
+    }
+
+    // Floating Top-Left "MacStudio ▾" Project Menu
+    if root.show-app-menu: Rectangle {
+        width: 100%;
+        height: 100%;
+        TouchArea { clicked => { root.show-app-menu = false; } }
+
+        Rectangle {
+            x: 12px;
+            y: 58px;
+            width: 268px;
+            height: app-menu-layout.preferred-height;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Theme.border-color;
+            background: Theme.popover-bg;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: #00000033;
+            animate y { duration: 180ms; easing: cubic-bezier(0.16, 1.0, 0.3, 1.0); }
+
+            app-menu-layout := VerticalLayout {
+                padding: 8px;
+                spacing: 3px;
+                alignment: start;
+
+                for item in [
+                    { id: "new", label: "New Project...", shortcut: "Ctrl+Shift+N" },
+                    { id: "open", label: "Open Folder...", shortcut: "Ctrl+O" },
+                    { id: "clone", label: "Clone Git Repository...", shortcut: "" },
+                    { id: "import", label: "Import Files into Project...", shortcut: "" },
+                ]: Rectangle {
+                    height: 30px;
+                    border-radius: 7px;
+                    background: mi-ta.has-hover ? Theme.accent-soft : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Text { horizontal-stretch: 1; text: item.label; font-size: 12px; font-weight: 500; color: mi-ta.has-hover ? Theme.accent : Theme.text-primary; vertical-alignment: center; }
+                        Text { text: item.shortcut; font-size: 10px; color: Theme.text-muted; vertical-alignment: center; }
+                    }
+                    mi-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.show-app-menu = false;
+                            if item.id == "new" { root.show-new-proj-modal = true; }
+                            else if item.id == "open" { root.open-folder-clicked(); }
+                            else if item.id == "clone" { root.open-clone-modal(); }
+                            else { root.import-into-folder-clicked(); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-color; }
+                Text { text: "  Recent Projects"; font-size: 10px; font-weight: 700; color: Theme.text-muted; }
+
+                for rec in root.recent-projects: Rectangle {
+                    height: 26px;
+                    border-radius: 6px;
+                    background: recm-ta.has-hover ? Theme.subtle-bg : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 10px;
+                        Text { text: rec.name; font-size: 11.5px; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
+                    }
+                    recm-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.show-app-menu = false; root.open-recent-clicked(rec.path); }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-color; }
+
+                Rectangle {
+                    height: 30px;
+                    border-radius: 7px;
+                    background: cp-ta.has-hover ? Theme.error-soft : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 10px;
+                        Text { horizontal-stretch: 1; text: "Close Project"; font-size: 12px; font-weight: 500; color: cp-ta.has-hover ? Theme.error : Theme.text-primary; vertical-alignment: center; }
+                        Text { text: "Ctrl+W"; font-size: 10px; color: Theme.text-muted; vertical-alignment: center; }
+                    }
+                    cp-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.show-app-menu = false; root.close-project-clicked(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Floating VS Code-Style Right-Click Context Menu
+    if root.show-ctx-menu: Rectangle {
+        width: 100%;
+        height: 100%;
+        TouchArea { clicked => { root.show-ctx-menu = false; } }
+
+        GlassPanel {
+            x: Math.min(root.width - 245px, Math.max(10px, root.ctx-x));
+            y: Math.min(root.height - 340px, Math.max(10px, root.ctx-y));
+            width: 235px;
+            height: 325px;
+
+            VerticalLayout {
+                padding: 6px;
+                spacing: 2px;
+                alignment: start;
+
+                for act in [
+                    { id: "new_file", label: "New File...", shortcut: "", danger: false },
+                    { id: "new_folder", label: "New Folder...", shortcut: "", danger: false },
+                    { id: "open_folder", label: "Open Containing Folder", shortcut: "", danger: false },
+                    { id: "open_terminal", label: "Open in Terminal", shortcut: "", danger: false },
+                ]: Rectangle {
+                    height: 25px; border-radius: 6px;
+                    background: c1-ta.has-hover ? Theme.accent-soft : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px;
+                        Text { horizontal-stretch: 1; text: act.label; font-size: 11.5px; color: Theme.text-primary; vertical-alignment: center; }
+                    }
+                    c1-ta := TouchArea { mouse-cursor: pointer; clicked => { root.show-ctx-menu = false; root.ctx-action(act.id, root.ctx-path); } }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-color; }
+
+                for act in [
+                    { id: "cut", label: "Cut", shortcut: "Ctrl+X" },
+                    { id: "copy", label: "Copy", shortcut: "Ctrl+C" },
+                    { id: "paste", label: "Paste", shortcut: "Ctrl+V" },
+                ]: Rectangle {
+                    height: 25px; border-radius: 6px;
+                    background: c2-ta.has-hover ? Theme.accent-soft : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px;
+                        Text { horizontal-stretch: 1; text: act.label; font-size: 11.5px; color: (act.id == "paste" && !root.has-clipboard-item) ? Theme.text-muted : Theme.text-primary; vertical-alignment: center; }
+                        Text { text: act.shortcut; font-size: 10px; color: Theme.text-muted; vertical-alignment: center; }
+                    }
+                    c2-ta := TouchArea { mouse-cursor: pointer; clicked => { root.show-ctx-menu = false; root.ctx-action(act.id, root.ctx-path); } }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-color; }
+
+                for act in [
+                    { id: "copy_path", label: "Copy Path", shortcut: "" },
+                    { id: "copy_rel", label: "Copy Relative Path", shortcut: "" },
+                    { id: "rename", label: "Rename...", shortcut: "F2" },
+                ]: Rectangle {
+                    height: 25px; border-radius: 6px;
+                    background: c3-ta.has-hover ? Theme.accent-soft : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px;
+                        Text { horizontal-stretch: 1; text: act.label; font-size: 11.5px; color: Theme.text-primary; vertical-alignment: center; }
+                        Text { text: act.shortcut; font-size: 10px; color: Theme.text-muted; vertical-alignment: center; }
+                    }
+                    c3-ta := TouchArea { mouse-cursor: pointer; clicked => { root.show-ctx-menu = false; root.ctx-action(act.id, root.ctx-path); } }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-color; }
+
+                Rectangle {
+                    height: 25px; border-radius: 6px;
+                    background: del-ta.has-hover ? Theme.error-soft : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px;
+                        Text { horizontal-stretch: 1; text: "Delete"; font-size: 11.5px; font-weight: 600; color: Theme.error; vertical-alignment: center; }
+                        Text { text: "Del"; font-size: 10px; color: Theme.error; vertical-alignment: center; }
+                    }
+                    del-ta := TouchArea { mouse-cursor: pointer; clicked => { root.show-ctx-menu = false; root.ctx-action("delete", root.ctx-path); } }
+                }
+            }
+        }
+    }
+}

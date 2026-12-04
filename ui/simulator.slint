@@ -1,0 +1,339 @@
+import { ComboBox } from "std-widgets.slint";
+import { Theme, GlassPanel, PillButton, IconButton } from "theme.slint";
+
+export component SimulatorPane inherits GlassPanel {
+    in-out property <int> device-index: 1;
+    in property <bool> sim-running: false;
+    in property <bool> sim-needs-setup: true;
+    in property <bool> sim-setting-up: false;
+    in property <string> sim-status-msg: "Apple iOS runtime (~8 GB) & x86Sim are not provisioned yet.";
+    in property <image> sim-frame;
+    in property <bool> has-sim-frame: false;
+    in-out property <bool> sim-dark: false;
+    in-out property <bool> inspect-mode: false;
+
+    callback device-changed(int);
+    callback boot-clicked;
+    callback capture-clicked;
+    callback approve-setup-clicked;
+    callback recheck-clicked;
+    callback tap-screen(int, int);
+    callback swipe-screen(int, int, int, int, int);
+    callback press-home-clicked;
+    callback toggle-appearance-clicked;
+
+    property <length> bezel-w: device-index == 0 ? 306px : (device-index == 5 ? 270px : 292px);
+    property <length> bezel-h: device-index == 0 ? 632px : (device-index == 5 ? 512px : 604px);
+    property <int> dev-w: device-index == 0 ? 440 : (device-index == 1 ? 402 : (device-index == 4 ? 390 : (device-index == 5 ? 375 : 393)));
+    property <int> dev-h: device-index == 0 ? 956 : (device-index == 1 ? 874 : (device-index == 4 ? 844 : (device-index == 5 ? 667 : 852)));
+    property <bool> is-se: device-index == 5;
+    property <bool> is-notch: device-index == 4;
+    property <bool> has-island: device-index < 4;
+    private property <length> ripple-x: 0px;
+    private property <length> ripple-y: 0px;
+    private property <bool> ripple-active: false;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            height: 30px;
+            spacing: 6px;
+
+            ComboBox {
+                horizontal-stretch: 1;
+                model: [
+                    "iPhone 16 Pro Max (440×956)",
+                    "iPhone 16 Pro (402×874)",
+                    "iPhone 16 (393×852)",
+                    "iPhone 15 Pro (393×852)",
+                    "iPhone 14 (390×844)",
+                    "iPhone SE 3rd Gen (375×667)"
+                ];
+                current-index <=> root.device-index;
+                selected => { root.device-changed(self.current-index); }
+            }
+
+            PillButton { label: "Boot"; clicked => { root.boot-clicked(); } }
+            PillButton { label: "Capture"; clicked => { root.capture-clicked(); } }
+        }
+
+        // Hardware iPhone Bezel
+        Rectangle {
+            vertical-stretch: 1;
+
+            bezel := Rectangle {
+                width: root.bezel-w;
+                height: root.bezel-h;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: root.is-se ? 30px : 40px;
+                border-width: 7px;
+                border-color: root.device-index == 3 ? #5B5954 : (root.device-index <= 1 ? #3A3D45 : #1E293B);
+                background: Theme.elevated-bg;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-y: 10px;
+                drop-shadow-color: #00000040;
+                clip: true;
+
+                // iPhone 14 Classic Notch (Flush to top bezel!)
+                if root.is-notch: Rectangle {
+                    x: (parent.width - 134px) / 2;
+                    y: 4px;
+                    width: 134px;
+                    height: 24px;
+                    border-bottom-left-radius: 14px;
+                    border-bottom-right-radius: 14px;
+                    background: #090B10;
+
+                    Rectangle {
+                        x: (parent.width - 42px) / 2;
+                        y: 6px;
+                        width: 42px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: #27272A;
+                    }
+                    Rectangle {
+                        x: parent.width - 28px;
+                        y: 5px;
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: #1D4ED8;
+                    }
+                }
+
+                // Dynamic Island (iPhone 15 Pro / 16 / 16 Pro / 16 Pro Max)
+                if root.has-island: Rectangle {
+                    x: (parent.width - 78px) / 2;
+                    y: 12px;
+                    width: 78px;
+                    height: 21px;
+                    border-radius: 10.5px;
+                    background: #090B10;
+                }
+
+                // Status Bar (shown only on placeholder; hidden when real iOS screen is streaming)
+                if !root.sim-running || !root.has-sim-frame: HorizontalLayout {
+                    y: root.is-notch ? 8px : 11px;
+                    x: 18px;
+                    width: parent.width - 36px;
+                    height: 20px;
+
+                    Text {
+                        text: "9:41";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: "5G 100%";
+                        font-size: 10px;
+                        font-weight: 600;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Screen Viewport (with safe-area padding + contain + interactive tap/swipe + touch ripple)
+                Rectangle {
+                    x: 8px;
+                    y: root.sim-running && root.has-sim-frame ? 12px : 38px;
+                    width: parent.width - 16px;
+                    height: root.sim-running && root.has-sim-frame ? (parent.height - 34px) : (parent.height - 68px);
+                    clip: true;
+                    border-radius: root.is-se ? 4px : 28px;
+                    background: root.sim-running && root.has-sim-frame ? #000000 : transparent;
+
+                    if root.sim-running && root.has-sim-frame: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: root.sim-frame;
+                        image-fit: contain;
+                    }
+
+                    // Visual Touch Ripple Feedback
+                    if root.sim-running && root.has-sim-frame: Rectangle {
+                        x: root.ripple-x - 14px;
+                        y: root.ripple-y - 14px;
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 14px;
+                        border-width: 1.5px;
+                        border-color: #FFFFFFCC;
+                        background: #FFFFFF44;
+                        opacity: root.ripple-active ? 1.0 : 0.0;
+                        animate opacity { duration: 180ms; }
+                    }
+
+                    if root.sim-running && root.has-sim-frame: TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(ev) => {
+                            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                                root.ripple-x = self.mouse-x;
+                                root.ripple-y = self.mouse-y;
+                                root.ripple-active = true;
+                            } else if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                                root.ripple-active = false;
+                                if Math.sqrt(Math.pow((self.mouse-x - self.pressed-x) / 1px, 2) + Math.pow((self.mouse-y - self.pressed-y) / 1px, 2)) < 10 {
+                                    root.tap-screen(
+                                        Math.max(0, Math.min(root.dev-w, Math.round(self.mouse-x / self.width * root.dev-w))),
+                                        Math.max(0, Math.min(root.dev-h, Math.round(self.mouse-y / self.height * root.dev-h)))
+                                    );
+                                } else {
+                                    root.swipe-screen(
+                                        Math.max(0, Math.min(root.dev-w, Math.round(self.pressed-x / self.width * root.dev-w))),
+                                        Math.max(0, Math.min(root.dev-h, Math.round(self.pressed-y / self.height * root.dev-h))),
+                                        Math.max(0, Math.min(root.dev-w, Math.round(self.mouse-x / self.width * root.dev-w))),
+                                        Math.max(0, Math.min(root.dev-h, Math.round(self.mouse-y / self.height * root.dev-h))),
+                                        260
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    if !root.sim-running || !root.has-sim-frame: Rectangle {
+                        width: 100%;
+                        height: 100%;
+                        background: @linear-gradient(155deg, Theme.accent-soft 0%, Theme.elevated-bg 100%);
+
+                        Rectangle {
+                            x: 14px;
+                            y: (parent.height - self.height) / 2;
+                            width: parent.width - 28px;
+                            height: 232px;
+                            border-radius: 18px;
+                            border-width: 1px;
+                            border-color: Theme.border-color;
+                            background: Theme.glass-top;
+
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 9px;
+                                alignment: center;
+
+                                Image {
+                                    source: @image-url("icons/iphone.svg");
+                                    width: 24px;
+                                    height: 24px;
+                                    x: (parent.width - self.width) / 2;
+                                    colorize: Theme.accent;
+                                }
+
+                                Text {
+                                    text: root.sim-setting-up
+                                        ? "Setting up in Output Terminal..."
+                                        : (root.sim-needs-setup ? "iOS Simulator Runtime" : "Booting Real iOS...");
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                    color: Theme.text-primary;
+                                    horizontal-alignment: center;
+                                }
+
+                                Text {
+                                    text: root.sim-needs-setup
+                                        ? "Download & Setup Apple iOS Runtime (~8 GB)? Runs inside Output Terminal."
+                                        : root.sim-status-msg;
+                                    font-size: 11px;
+                                    color: Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+
+                                // Stacked Full-Width Buttons (Zero truncation!)
+                                if root.sim-needs-setup && !root.sim-setting-up: VerticalLayout {
+                                    spacing: 6px;
+                                    PillButton {
+                                        label: "Approve & Setup (~8 GB)";
+                                        primary: true;
+                                        clicked => { root.approve-setup-clicked(); }
+                                    }
+                                    PillButton {
+                                        label: "Check Again";
+                                        clicked => { root.recheck-clicked(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Home Indicator or SE Touch ID
+                if !root.is-se: Rectangle {
+                    x: (parent.width - 96px) / 2;
+                    y: parent.height - 16px;
+                    width: 96px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.text-muted;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(ev) => {
+                            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                                if self.mouse-y - self.pressed-y < -8px {
+                                    root.press-home-clicked();
+                                }
+                            }
+                        }
+                        clicked => { root.press-home-clicked(); }
+                    }
+                }
+
+                if root.is-se: Rectangle {
+                    x: (parent.width - 30px) / 2;
+                    y: parent.height - 38px;
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 15px;
+                    border-width: 2px;
+                    border-color: Theme.text-muted;
+                    background: #0F172A;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(ev) => {
+                            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                                if self.mouse-y - self.pressed-y < -8px {
+                                    root.press-home-clicked();
+                                }
+                            }
+                        }
+                        clicked => { root.press-home-clicked(); }
+                    }
+                }
+            }
+        }
+
+        // Bottom Controls Bar
+        HorizontalLayout {
+            height: 30px;
+            spacing: 6px;
+            alignment: space-between;
+
+            Rectangle {
+                width: 112px;
+                height: 28px;
+                border-radius: 14px;
+                background: Theme.subtle-bg;
+
+                HorizontalLayout {
+                    padding: 2px;
+                    spacing: 2px;
+                    PillButton { horizontal-stretch: 1; label: "Live"; primary: !root.inspect-mode; clicked => { root.inspect-mode = false; } }
+                    PillButton { horizontal-stretch: 1; label: "Inspect"; primary: root.inspect-mode; clicked => { root.inspect-mode = true; } }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                IconButton { icon: @image-url("icons/contrast.svg"); active: root.sim-dark; clicked => { root.toggle-appearance-clicked(); } }
+                IconButton { icon: @image-url("icons/rotate.svg"); clicked => { root.capture-clicked(); } }
+                PillButton { label: "Home"; clicked => { root.press-home-clicked(); } }
+            }
+        }
+    }
+}

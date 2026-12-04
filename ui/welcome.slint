@@ -1,0 +1,186 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, GlassPanel, PillButton } from "theme.slint";
+
+export struct RecentItem {
+    name: string,
+    path: string,
+}
+
+export component WelcomeScreen inherits Rectangle {
+    in property <[RecentItem]> recent-projects;
+    in property <string> auth-summary: "Logged out";
+    in property <string> sim-summary: "Runtime setup required (~8 GB)";
+
+    callback new-project-clicked;
+    callback open-folder-clicked;
+    callback clone-repo-clicked;
+    callback open-recent(string);
+    callback open-auth-clicked;
+    callback open-sim-setup-clicked;
+    callback open-settings-clicked;
+
+    background: transparent;
+
+    HorizontalLayout {
+        padding: 36px;
+        spacing: 24px;
+        alignment: center;
+
+        // Left Column: Start & Recent Projects
+        GlassPanel {
+            width: 480px;
+
+            VerticalLayout {
+                padding: 26px;
+                spacing: 16px;
+
+                HorizontalLayout {
+                    spacing: 14px;
+                    Image {
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/macstudio-dark.png")
+                            : @image-url("../assets/macstudio-light.png");
+                        width: 56px;
+                        height: 56px;
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: center;
+                        Text { text: "NuxCode"; font-size: 24px; font-weight: 700; color: Theme.text-primary; }
+                        Text { text: "SwiftUI & Real iOS Simulator IDE for Linux"; font-size: 12.5px; color: Theme.text-secondary; }
+                    }
+                }
+
+                Text { text: "Start"; font-size: 13px; font-weight: 700; color: Theme.text-secondary; }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PillButton { horizontal-stretch: 1; label: "New SwiftUI Project..."; icon: @image-url("icons/folder-plus.svg"); has-icon: true; primary: true; clicked => { root.new-project-clicked(); } }
+                        PillButton { horizontal-stretch: 1; label: "Open Folder..."; icon: @image-url("icons/folder-open.svg"); has-icon: true; clicked => { root.open-folder-clicked(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PillButton { horizontal-stretch: 1; label: "Clone Git Repo..."; icon: @image-url("icons/git.svg"); has-icon: true; clicked => { root.clone-repo-clicked(); } }
+                        PillButton { horizontal-stretch: 1; label: "Sideload .IPA..."; icon: @image-url("icons/iphone.svg"); has-icon: true; clicked => { root.open-auth-clicked(); } }
+                    }
+                }
+
+                Text { text: "Recent Projects"; font-size: 13px; font-weight: 700; color: Theme.text-secondary; }
+
+                ListView {
+                    vertical-stretch: 1;
+                    for proj in root.recent-projects: Rectangle {
+                        height: 48px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: rec-ta.has-hover ? Theme.accent : Theme.border-color;
+                        background: rec-ta.has-hover ? Theme.accent-soft : Theme.elevated-bg;
+
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 10px;
+                            Image { source: @image-url("icons/lang/package.svg"); width: 20px; height: 20px; y: (parent.height - self.height) / 2; }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: proj.name; font-size: 13px; font-weight: 600; color: Theme.text-primary; overflow: elide; }
+                                Text { text: proj.path; font-size: 11px; color: Theme.text-secondary; overflow: elide; }
+                            }
+                        }
+
+                        rec-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-recent(proj.path); } }
+                    }
+                }
+            }
+        }
+
+        // Right Column: 3 Dynamic-Height Setup Cards (Zero Overlap!)
+        VerticalLayout {
+            width: 440px;
+            spacing: 14px;
+            alignment: center;
+
+            GlassPanel {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Image { source: @image-url("icons/user.svg"); width: 16px; height: 16px; y: 2px; colorize: Theme.accent; }
+                        Text { text: "1. Sign in Apple ID & Impactor"; font-size: 14px; font-weight: 700; color: Theme.text-primary; }
+                    }
+                    Text {
+                        text: "Authenticate via xtool auth for Darwin Swift SDK & iOS signing.";
+                        font-size: 11.5px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Status: " + root.auth-summary;
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: Theme.accent;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        PillButton { label: "Configure Apple ID"; clicked => { root.open-auth-clicked(); } }
+                    }
+                }
+            }
+
+            GlassPanel {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Image { source: @image-url("icons/iphone.svg"); width: 16px; height: 16px; y: 2px; colorize: Theme.accent; }
+                        Text { text: "2. Provision iOS Simulator Runtime"; font-size: 14px; font-weight: 700; color: Theme.text-primary; }
+                    }
+                    Text {
+                        text: "Real Apple iOS runtime powered by agent-sim on KVM + Vulkan.";
+                        font-size: 11.5px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Status: " + root.sim-summary;
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: Theme.text-secondary;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        PillButton { label: "Open Simulator Setup"; clicked => { root.open-sim-setup-clicked(); } }
+                    }
+                }
+            }
+
+            GlassPanel {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Image { source: @image-url("icons/sparkles.svg"); width: 16px; height: 16px; y: 2px; colorize: Theme.accent; }
+                        Text { text: "3. Configure MCP, Wallpaper & Colors"; font-size: 14px; font-weight: 700; color: Theme.text-primary; }
+                    }
+                    Text {
+                        text: "Customize Daylight/Obsidian Liquid Glass, custom wallpaper, Roblox-style Swift colors, and macstudio --mcp.";
+                        font-size: 11.5px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        PillButton { label: "Open Settings (Ctrl+,)"; clicked => { root.open-settings-clicked(); } }
+                    }
+                }
+            }
+        }
+    }
+}

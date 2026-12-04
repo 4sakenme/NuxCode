@@ -1,0 +1,19 @@
+[package]
+name = "nuxcode"
+version = "0.5.0"
+description = "NuxCode — Pure Rust + Slint Liquid Glass Multi-Language & iOS Simulator IDE for Linux"
+edition = "2021"
+
+[dependencies]
+slint = { version = "1.9", default-features = false, features = ["compat-1-2", "backend-winit", "renderer-femtovg", "unstable-winit-030", "std"] }
+glow = "0.18"
+portable-pty = "0.8"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
+rfd = "0.15"
+image = "0.25"
+
+[build-dependencies]
+slint-build = "1.9"

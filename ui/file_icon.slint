@@ -1,0 +1,49 @@
+export component FileTypeIcon inherits Image {
+    in property <int> kind: -1;
+    in property <bool> expanded: false;
+    width: 15px;
+    height: 15px;
+    source: kind == 0
+        ? (expanded ? @image-url("icons/lang/folder-open.svg") : @image-url("icons/lang/folder.svg"))
+        : (kind == 18
+            ? @image-url("icons/lang/folder-src.svg")
+            : (kind == 19
+                ? @image-url("icons/lang/folder-config.svg")
+                : (kind == 4
+                    ? @image-url("icons/lang/assets.svg")
+                    : (kind == 1
+                        ? @image-url("icons/lang/swift.svg")
+                        : (kind == 2
+                            ? @image-url("icons/lang/package.svg")
+                            : (kind == 3
+                                ? @image-url("icons/lang/config.svg")
+                                : (kind == 5
+                                    ? @image-url("icons/lang/python.svg")
+                                    : (kind == 6
+                                        ? @image-url("icons/lang/cpp.svg")
+                                        : (kind == 7
+                                            ? @image-url("icons/lang/rust.svg")
+                                            : (kind == 8
+                                                ? @image-url("icons/lang/js.svg")
+                                                : (kind == 9
+                                                    ? @image-url("icons/lang/ts.svg")
+                                                    : (kind == 10
+                                                        ? @image-url("icons/lang/lua.svg")
+                                                        : (kind == 11
+                                                            ? @image-url("icons/lang/go.svg")
+                                                            : (kind == 12
+                                                                ? @image-url("icons/lang/java.svg")
+                                                                : (kind == 13
+                                                                    ? @image-url("icons/lang/slint.svg")
+                                                                    : (kind == 14
+                                                                        ? @image-url("icons/lang/shell.svg")
+                                                                        : (kind == 15
+                                                                            ? @image-url("icons/lang/json.svg")
+                                                                            : (kind == 16
+                                                                                ? @image-url("icons/lang/markdown.svg")
+                                                                                : (kind == 17
+                                                                                    ? @image-url("icons/lang/gitfile.svg")
+                                                                                    : (kind == 20
+                                                                                        ? @image-url("icons/lang/media.svg")
+                                                                                        : @image-url("icons/file.svg")))))))))))))))))))));
+}

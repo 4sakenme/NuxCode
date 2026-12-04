@@ -1,0 +1,440 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, GlassPanel, PillButton, IconButton } from "theme.slint";
+
+component ColorSwatchButton inherits Rectangle {
+    in property <string> label;
+    in property <color> swatch;
+    in property <bool> active: false;
+    callback clicked;
+
+    height: 28px;
+    border-radius: 14px;
+    border-width: active ? 1.5px : 1px;
+    border-color: active ? Theme.accent : Theme.border-color;
+    background: active ? Theme.accent-soft : (ta.has-hover ? Theme.subtle-bg : Theme.elevated-bg);
+
+    animate background { duration: 150ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+    animate border-color { duration: 150ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+
+        Rectangle {
+            width: 10px;
+            height: 10px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 5px;
+            background: root.swatch;
+        }
+
+        Text {
+            text: root.label;
+            font-size: 11px;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? Theme.accent : Theme.text-primary;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export struct McpServerItem {
+    name: string,
+    command: string,
+    args: string,
+    env-vars: string,
+    auto-start: bool,
+    status: string,
+}
+
+export component SettingsModal inherits Rectangle {
+    in-out property <int> category: 0; // 0=Appearance, 1=Editor, 2=MCP Server
+    in property <string> wallpaper-path;
+    in property <string> mcp-json-snippet: "{\n  \"mcpServers\": {\n    \"macstudio\": {\n      \"command\": \"/home/kuro/.local/bin/macstudio\",\n      \"args\": [\"--mcp\"]\n    }\n  }\n}";
+    in property <string> mcp-test-status: "Ready — 10 tools (xtool, agent-sim, SwiftUI skills)";
+
+    in-out property <int> custom-color-target: 0; // 0=Keyword, 1=Type, 2=String, 3=Func, 4=Comment
+    in-out property <string> custom-hex-input: "#EC4899";
+
+    callback close-clicked;
+    callback settings-changed;
+    callback apply-hex-color(int, string);
+    callback choose-wallpaper-clicked;
+    callback clear-wallpaper-clicked;
+    callback copy-mcp-json-clicked;
+    callback test-mcp-server-clicked;
+
+    width: 100%;
+    height: 100%;
+    background: #080C1488;
+    TouchArea { }
+
+    GlassPanel {
+        width: 820px;
+        height: 590px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 14px;
+
+            // Left Category Sidebar
+            Rectangle {
+                width: 200px;
+                border-radius: 12px;
+                background: Theme.subtle-bg;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    alignment: start;
+
+                    Text { text: "Settings"; font-size: 15px; font-weight: 700; color: Theme.text-primary; }
+
+                    for cat[idx] in ["Appearance & Wallpaper", "Code Editor & Colors", "AI & MCP Server"]: PillButton {
+                        label: cat;
+                        active: root.category == idx;
+                        clicked => { root.category = idx; }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                    Text { text: "~/.config/macstudio/settings.json"; font-size: 9.5px; color: Theme.text-muted; overflow: elide; }
+                }
+            }
+
+            // Right Content (Tight spacing, alignment: start!)
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 12px;
+                alignment: start;
+
+                HorizontalLayout {
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.category == 0
+                            ? "Appearance, Liquid Glass & Wallpaper"
+                            : (root.category == 1 ? "Code Editor & Syntax Colors" : "NuxCode MCP Server (Antigravity / Claude)");
+                        font-size: 15.5px;
+                        font-weight: 700;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+                    IconButton { icon: @image-url("icons/close.svg"); clicked => { root.close-clicked(); } }
+                }
+
+                // Category 0: Appearance + Live Preview + Custom Wallpaper
+                if root.category == 0: VerticalLayout {
+                    spacing: 11px;
+                    alignment: start;
+
+                    // Live Theme Preview Card
+                    Rectangle {
+                        height: 82px;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        background: Theme.glass-top;
+
+                        HorizontalLayout {
+                            padding: 12px;
+                            spacing: 12px;
+                            Rectangle { width: 46px; height: 56px; border-radius: 8px; background: Theme.subtle-bg; }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                alignment: center;
+                                Text { text: "Live Liquid Glass Preview"; font-size: 12.5px; font-weight: 700; color: Theme.text-primary; }
+                                Text { text: "Opacity " + Math.round(Theme.glass-opacity * 100) + "% • Wallpaper: " + (root.wallpaper-path == "" ? "GLSL Shader" : root.wallpaper-path); font-size: 11px; color: Theme.text-secondary; overflow: elide; }
+                            }
+                            PillButton { y: 14px; label: "Accent Pill"; primary: true; }
+                        }
+                    }
+
+                    Text { text: "Theme Preset"; font-size: 12px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PillButton { horizontal-stretch: 1; label: "Daylight Quartz"; active: Theme.theme-preset == 0; clicked => { Theme.theme-preset = 0; root.settings-changed(); } }
+                        PillButton { horizontal-stretch: 1; label: "Obsidian Nebula"; active: Theme.theme-preset == 1; clicked => { Theme.theme-preset = 1; root.settings-changed(); } }
+                        PillButton { horizontal-stretch: 1; label: "Midnight OLED"; active: Theme.theme-preset == 2; clicked => { Theme.theme-preset = 2; root.settings-changed(); } }
+                    }
+
+                    Text { text: "Accent Color Swatch"; font-size: 12px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Cobalt"; swatch: #2563EB; active: Theme.accent-index == 0; clicked => { Theme.accent-index = 0; root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Cyan"; swatch: #06B6D4; active: Theme.accent-index == 1; clicked => { Theme.accent-index = 1; root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Violet"; swatch: #8B5CF6; active: Theme.accent-index == 2; clicked => { Theme.accent-index = 2; root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Emerald"; swatch: #10B981; active: Theme.accent-index == 3; clicked => { Theme.accent-index = 3; root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Coral"; swatch: #F43F5E; active: Theme.accent-index == 4; clicked => { Theme.accent-index = 4; root.settings-changed(); } }
+                    }
+
+                    Text { text: "Custom Background Wallpaper & Glass Opacity (" + Math.round(Theme.glass-opacity * 100) + "%)"; font-size: 12px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        PillButton { label: "Choose Wallpaper..."; primary: true; clicked => { root.choose-wallpaper-clicked(); } }
+                        PillButton { label: "Use GLSL Shader"; clicked => { root.clear-wallpaper-clicked(); } }
+                        PillButton { label: "- 5%"; clicked => { Theme.glass-opacity = Math.max(0.70, Theme.glass-opacity - 0.05); root.settings-changed(); } }
+                        PillButton { label: "+ 5%"; clicked => { Theme.glass-opacity = Math.min(1.0, Theme.glass-opacity + 0.05); root.settings-changed(); } }
+                    }
+
+                    Text { text: "Icon Pack"; font-size: 12px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        for pack[idx] in ["Stitch Geometric", "Xcode Classic", "Minimal Monochrome"]: PillButton {
+                            horizontal-stretch: 1;
+                            label: pack;
+                            active: Theme.icon-pack == idx;
+                            clicked => { Theme.icon-pack = idx; root.settings-changed(); }
+                        }
+                    }
+                }
+
+                // Category 1: Roblox-Studio-style Code Editor & Syntax Colors
+                if root.category == 1: VerticalLayout {
+                    spacing: 7px;
+                    alignment: start;
+
+                    // Live Swift Syntax Color Preview (1:1 monospace alignment)
+                    Rectangle {
+                        height: 86px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        background: Theme.editor-bg;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 2px;
+                            alignment: start;
+
+                            Text {
+                                text: "// Liquid Glass SwiftUI Preview";
+                                font-family: "JetBrainsMono Nerd Font";
+                                font-size: Theme.editor-font-size * 1px;
+                                color: Theme.syntax-comment;
+                            }
+                            HorizontalLayout {
+                                spacing: 0px;
+                                alignment: start;
+                                Text { text: "struct "; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.syntax-keyword; }
+                                Text { text: "ContentView"; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.syntax-type; }
+                                Text { text: ": "; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.editor-text; }
+                                Text { text: "View"; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.syntax-type; }
+                                Text { text: " {"; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.editor-text; }
+                            }
+                            HorizontalLayout {
+                                spacing: 0px;
+                                alignment: start;
+                                Text { text: "    @State private var "; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.syntax-keyword; }
+                                Text { text: "count = 0"; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.editor-text; }
+                            }
+                            HorizontalLayout {
+                                spacing: 0px;
+                                alignment: start;
+                                Text { text: "    Text"; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.syntax-type; }
+                                Text { text: "("; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.editor-text; }
+                                Text { text: "\"Hello from NuxCode!\""; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.syntax-string; }
+                                Text { text: ")"; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.editor-text; }
+                                Text { text: ".font"; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.syntax-func; }
+                                Text { text: "(.headline)"; font-family: "JetBrainsMono Nerd Font"; font-size: Theme.editor-font-size * 1px; color: Theme.editor-text; }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "Font Size (" + Theme.editor-font-size + " px)"; font-size: 11px; font-weight: 600; color: Theme.text-secondary; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                PillButton { label: "-1 px"; clicked => { Theme.editor-font-size = Math.max(12, Theme.editor-font-size - 1); root.settings-changed(); } }
+                                PillButton { label: "+1 px"; clicked => { Theme.editor-font-size = Math.min(22, Theme.editor-font-size + 1); root.settings-changed(); } }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "Tab Size"; font-size: 11px; font-weight: 600; color: Theme.text-secondary; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                PillButton { label: "2 Spaces"; active: Theme.tab-size == 2; clicked => { Theme.tab-size = 2; root.settings-changed(); } }
+                                PillButton { label: "4 Spaces"; active: Theme.tab-size == 4; clicked => { Theme.tab-size = 4; root.settings-changed(); } }
+                            }
+                        }
+                    }
+
+                    Text { text: "Keyword & @Attribute Color"; font-size: 11px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Pink"; swatch: #EC4899; active: Theme.syntax-keyword-idx == 0; clicked => { Theme.syntax-keyword-idx = 0; Theme.syntax-keyword = #EC4899; root.apply-hex-color(0, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Violet"; swatch: #8B5CF6; active: Theme.syntax-keyword-idx == 1; clicked => { Theme.syntax-keyword-idx = 1; Theme.syntax-keyword = #8B5CF6; root.apply-hex-color(0, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Blue"; swatch: #2563EB; active: Theme.syntax-keyword-idx == 2; clicked => { Theme.syntax-keyword-idx = 2; Theme.syntax-keyword = #2563EB; root.apply-hex-color(0, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Orange"; swatch: #F97316; active: Theme.syntax-keyword-idx == 3; clicked => { Theme.syntax-keyword-idx = 3; Theme.syntax-keyword = #F97316; root.apply-hex-color(0, ""); root.settings-changed(); } }
+                    }
+
+                    Text { text: "Type / Struct Color"; font-size: 11px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Sky"; swatch: #0EA5E9; active: Theme.syntax-type-idx == 0; clicked => { Theme.syntax-type-idx = 0; Theme.syntax-type = #0EA5E9; root.apply-hex-color(1, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Teal"; swatch: #14B8A6; active: Theme.syntax-type-idx == 1; clicked => { Theme.syntax-type-idx = 1; Theme.syntax-type = #14B8A6; root.apply-hex-color(1, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Purple"; swatch: #A855F7; active: Theme.syntax-type-idx == 2; clicked => { Theme.syntax-type-idx = 2; Theme.syntax-type = #A855F7; root.apply-hex-color(1, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Amber"; swatch: #EAB308; active: Theme.syntax-type-idx == 3; clicked => { Theme.syntax-type-idx = 3; Theme.syntax-type = #EAB308; root.apply-hex-color(1, ""); root.settings-changed(); } }
+                    }
+
+                    Text { text: "String Literal Color"; font-size: 11px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Red"; swatch: #EF4444; active: Theme.syntax-string-idx == 0; clicked => { Theme.syntax-string-idx = 0; Theme.syntax-string = #EF4444; root.apply-hex-color(2, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Orange"; swatch: #F97316; active: Theme.syntax-string-idx == 1; clicked => { Theme.syntax-string-idx = 1; Theme.syntax-string = #F97316; root.apply-hex-color(2, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Green"; swatch: #10B981; active: Theme.syntax-string-idx == 2; clicked => { Theme.syntax-string-idx = 2; Theme.syntax-string = #10B981; root.apply-hex-color(2, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Pink"; swatch: #EC4899; active: Theme.syntax-string-idx == 3; clicked => { Theme.syntax-string-idx = 3; Theme.syntax-string = #EC4899; root.apply-hex-color(2, ""); root.settings-changed(); } }
+                    }
+
+                    Text { text: "Function & Modifier Color"; font-size: 11px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Blue"; swatch: #3B82F6; active: Theme.syntax-func-idx == 0; clicked => { Theme.syntax-func-idx = 0; Theme.syntax-func = #3B82F6; root.apply-hex-color(3, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Cyan"; swatch: #06B6D4; active: Theme.syntax-func-idx == 1; clicked => { Theme.syntax-func-idx = 1; Theme.syntax-func = #06B6D4; root.apply-hex-color(3, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Violet"; swatch: #8B5CF6; active: Theme.syntax-func-idx == 2; clicked => { Theme.syntax-func-idx = 2; Theme.syntax-func = #8B5CF6; root.apply-hex-color(3, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Green"; swatch: #22C55E; active: Theme.syntax-func-idx == 3; clicked => { Theme.syntax-func-idx = 3; Theme.syntax-func = #22C55E; root.apply-hex-color(3, ""); root.settings-changed(); } }
+                    }
+
+                    Text { text: "Comment Color"; font-size: 11px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Slate"; swatch: #64748B; active: Theme.syntax-comment-idx == 0; clicked => { Theme.syntax-comment-idx = 0; Theme.syntax-comment = #64748B; root.apply-hex-color(4, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Green"; swatch: #16A34A; active: Theme.syntax-comment-idx == 1; clicked => { Theme.syntax-comment-idx = 1; Theme.syntax-comment = #16A34A; root.apply-hex-color(4, ""); root.settings-changed(); } }
+                        ColorSwatchButton { horizontal-stretch: 1; label: "Muted"; swatch: #94A3B8; active: Theme.syntax-comment-idx == 2; clicked => { Theme.syntax-comment-idx = 2; Theme.syntax-comment = #94A3B8; root.apply-hex-color(4, ""); root.settings-changed(); } }
+                    }
+
+                    Text { text: "Custom HEX Color Picker (#RRGGBB)"; font-size: 11px; font-weight: 600; color: Theme.text-secondary; }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        PillButton { label: "Keyword"; active: root.custom-color-target == 0; clicked => { root.custom-color-target = 0; } }
+                        PillButton { label: "Type"; active: root.custom-color-target == 1; clicked => { root.custom-color-target = 1; } }
+                        PillButton { label: "String"; active: root.custom-color-target == 2; clicked => { root.custom-color-target = 2; } }
+                        PillButton { label: "Func"; active: root.custom-color-target == 3; clicked => { root.custom-color-target = 3; } }
+                        PillButton { label: "Comment"; active: root.custom-color-target == 4; clicked => { root.custom-color-target = 4; } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+
+                        for pal in [
+                            { hex: "#EC4899", c: #EC4899 }, { hex: "#8B5CF6", c: #8B5CF6 },
+                            { hex: "#2563EB", c: #2563EB }, { hex: "#0EA5E9", c: #0EA5E9 },
+                            { hex: "#14B8A6", c: #14B8A6 }, { hex: "#22C55E", c: #22C55E },
+                            { hex: "#EAB308", c: #EAB308 }, { hex: "#F97316", c: #F97316 },
+                            { hex: "#EF4444", c: #EF4444 }, { hex: "#F43F5E", c: #F43F5E },
+                            { hex: "#94A3B8", c: #94A3B8 }, { hex: "#F8FAFC", c: #F8FAFC }
+                        ]: Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 9px;
+                            background: pal.c;
+                            border-width: 1px;
+                            border-color: Theme.border-color;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.custom-hex-input = pal.hex;
+                                    root.apply-hex-color(root.custom-color-target, pal.hex);
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 105px;
+                            height: 28px;
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Theme.border-color;
+                            background: Theme.editor-bg;
+                            TextInput {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                height: parent.height;
+                                vertical-alignment: center;
+                                font-family: "JetBrainsMono Nerd Font";
+                                font-size: 11.5px;
+                                color: Theme.editor-text;
+                                text <=> root.custom-hex-input;
+                                accepted => { root.apply-hex-color(root.custom-color-target, root.custom-hex-input); }
+                            }
+                        }
+
+                        PillButton {
+                            label: "Apply";
+                            primary: true;
+                            clicked => { root.apply-hex-color(root.custom-color-target, root.custom-hex-input); }
+                        }
+                    }
+                }
+
+                // Category 2: Single-Block Roblox-Studio-style MCP Server Config
+                if root.category == 2: VerticalLayout {
+                    spacing: 11px;
+                    alignment: start;
+
+                    Text {
+                        text: "Paste this single MCP config into Antigravity or Claude Code so your AI agent can read/write Swift files, build with xtool, boot agent-sim, and query SwiftUI skills:";
+                        font-size: 11.5px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        height: 150px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        background: Theme.editor-bg;
+
+                        Text {
+                            x: 14px;
+                            y: 12px;
+                            text: root.mcp-json-snippet;
+                            font-size: 12px;
+                            color: Theme.editor-text;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        PillButton { label: "Copy MCP JSON"; primary: true; clicked => { root.copy-mcp-json-clicked(); } }
+                        PillButton { label: "Test MCP Server"; clicked => { root.test-mcp-server-clicked(); } }
+                        Text { text: root.mcp-test-status; font-size: 11.5px; font-weight: 600; color: Theme.accent; vertical-alignment: center; }
+                    }
+
+                    Rectangle {
+                        height: 120px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: Theme.border-color;
+                        background: Theme.subtle-bg;
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+                            Text { text: "Exposed MCP Tools (macstudio --mcp):"; font-size: 12px; font-weight: 700; color: Theme.text-primary; }
+                            Text { text: "• Files: list_project_files, read_file, write_file"; font-size: 11px; color: Theme.text-secondary; }
+                            Text { text: "• Build & Simulator: xtool_build, sim_boot, sim_snapshot, sim_screenshot, sim_tap, sim_type"; font-size: 11px; color: Theme.text-secondary; }
+                            Text { text: "• SwiftUI Skills: get_swiftui_skill (Liquid Glass, @Observable, NavigationStack, xtool SwiftPM)"; font-size: 11px; color: Theme.text-secondary; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,942 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, GlassPanel, PillButton, IconButton } from "theme.slint";
+import { FileTypeIcon } from "file_icon.slint";
+
+export struct FileItem {
+    name: string,
+    path: string,
+    rel-path: string,
+    is-dir: bool,
+    kind: int, // 0=folder, 1=swift, 2=package, 3=config, 4=assets, 5=other
+    depth: int,
+    expanded: bool,
+}
+
+export struct GitChangeItem {
+    rel-path: string,
+    file-name: string,
+    code: string,
+    staged: bool,
+    status-kind: int, // 0=M amber, 1=U/A green, 2=D red
+}
+
+export struct BookmarkItem {
+    label: string,
+    file-path: string,
+    line-no: int,
+}
+
+export struct SearchResultItem {
+    file-name: string,
+    file-path: string,
+    line-no: int,
+    preview: string,
+}
+
+export struct IssueItem {
+    file-name: string,
+    file-path: string,
+    line-no: int,
+    message: string,
+    is-error: bool,
+}
+
+export struct TestCaseItem {
+    name: string,
+    passed: bool,
+    duration: string,
+}
+
+export struct BuildHistoryItem {
+    timestamp: string,
+    duration: string,
+    target: string,
+    success: bool,
+}
+
+export component NavigatorPane inherits GlassPanel {
+    in property <[FileItem]> files;
+    in property <string> active-file-path;
+    in-out property <string> filter-text;
+    in-out property <int> active-tab: 0;
+    in property <bool> is-building: false;
+    in-out property <bool> show-ignored-files: false;
+    in property <string> project-title: "WORKSPACE";
+    in-out property <string> selected-node-path: "";
+    in-out property <int> inline-mode: 0; // 0=none, 1=new file, 2=new folder, 3=rename
+    in-out property <string> inline-text: "";
+    in-out property <string> inline-target-label: "";
+
+    // Tab 1: Git & GitHub Source Control
+    in property <bool> git-is-repo: false;
+    in property <string> git-branch: "main";
+    in property <string> git-remote-origin: "";
+    in property <int> git-ahead: 0;
+    in property <int> git-behind: 0;
+    in property <string> git-gh-user: "4sakenme";
+    in property <[GitChangeItem]> git-changes;
+    in property <string> git-status-msg: "Ready";
+    in-out property <string> git-remote-url;
+    in-out property <string> git-commit-msg;
+    in-out property <string> git-branch-input;
+
+    // Tab 2: Bookmarks
+    in property <[BookmarkItem]> bookmarks;
+
+    // Tab 3: Search & Replace
+    in-out property <string> search-query;
+    in-out property <string> replace-query;
+    in property <[SearchResultItem]> search-results;
+
+    // Tab 4: Compiler Issues
+    in property <[IssueItem]> issues;
+    in property <int> error-count: 0;
+    in property <int> warning-count: 0;
+
+    // Tab 5: Swift Tests
+    in property <[TestCaseItem]> test-cases;
+    in property <bool> is-testing: false;
+
+    // Tab 6: Live Runtime Metrics
+    in property <string> metric-agent-sim: "Standby";
+    in property <string> metric-xtool: "Ready (v1.24.0)";
+    in property <string> metric-ram: "N/A";
+    in property <string> metric-device: "iPhone 16 Pro";
+
+    // Tab 7: Build & Deployment History
+    in property <[BuildHistoryItem]> build-history;
+
+    callback window-close;
+    callback window-minimize;
+    callback window-maximize;
+    callback run-clicked;
+    callback stop-clicked;
+    callback open-folder-clicked;
+    callback new-project-clicked;
+    callback file-clicked(string);
+    callback folder-toggled(string);
+    callback collapse-all-clicked;
+    callback toggle-ignored-clicked;
+    callback new-file-clicked;
+    callback new-folder-clicked;
+    callback import-into-folder-clicked;
+    callback inline-submitted(int, string);
+    callback drag-move-by-index(int, int);
+    callback file-context-menu-requested(string, string, bool, length, length);
+    callback filter-changed(string);
+    callback nav-tab-changed(int);
+
+    // Git & GitHub Callbacks
+    callback git-refresh-clicked;
+    callback git-init-clicked;
+    callback git-publish-clicked;
+    callback git-clone-clicked(string);
+    callback git-link-remote-clicked(string);
+    callback git-stage-clicked(string);
+    callback git-unstage-clicked(string);
+    callback git-discard-clicked(string);
+    callback git-file-diff-clicked(string);
+    callback git-commit-clicked(string);
+    callback git-push-clicked;
+    callback git-pull-clicked;
+    callback git-sync-clicked;
+    callback git-switch-branch-clicked(string);
+
+    // Tabs 2-6 Callbacks
+    callback add-bookmark-clicked;
+    callback remove-bookmark-clicked(int);
+    callback search-submitted(string);
+    callback replace-all-clicked(string, string);
+    callback scan-issues-clicked;
+    callback run-tests-clicked;
+    callback refresh-metrics-clicked;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        // Functional macOS Traffic Lights + Run / Stop
+        HorizontalLayout {
+            height: 30px;
+            spacing: 6px;
+            alignment: space-between;
+
+            lights := HorizontalLayout {
+                spacing: 7px;
+                padding-left: 2px;
+
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    y: 9px;
+                    border-radius: 6px;
+                    background: red-ta.has-hover ? #E0443E : #FF5F57;
+                    Text {
+                        text: "×";
+                        font-size: 9px;
+                        font-weight: 700;
+                        color: #4D0000;
+                        opacity: red-ta.has-hover ? 1.0 : 0.0;
+                        animate opacity { duration: 140ms; }
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    red-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.window-close(); }
+                    }
+                }
+
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    y: 9px;
+                    border-radius: 6px;
+                    background: yel-ta.has-hover ? #DEA123 : #FEBC2E;
+                    Text {
+                        text: "−";
+                        font-size: 9px;
+                        font-weight: 700;
+                        color: #5C3D00;
+                        opacity: yel-ta.has-hover ? 1.0 : 0.0;
+                        animate opacity { duration: 140ms; }
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    yel-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.window-minimize(); }
+                    }
+                }
+
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    y: 9px;
+                    border-radius: 6px;
+                    background: grn-ta.has-hover ? #1AAB29 : #28C840;
+                    Text {
+                        text: "+";
+                        font-size: 9px;
+                        font-weight: 700;
+                        color: #004D00;
+                        opacity: grn-ta.has-hover ? 1.0 : 0.0;
+                        animate opacity { duration: 140ms; }
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    grn-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.window-maximize(); }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                PillButton {
+                    label: root.is-building ? "Building..." : "Run";
+                    icon: @image-url("icons/play.svg");
+                    has-icon: true;
+                    primary: true;
+                    clicked => { root.run-clicked(); }
+                }
+                IconButton {
+                    icon: @image-url("icons/stop.svg");
+                    clicked => { root.stop-clicked(); }
+                }
+            }
+        }
+
+        // 8 Vector SVG Navigator Tabs (Open/New moved to top-left MacStudio menu)
+        Rectangle {
+            height: 30px;
+            border-radius: 9px;
+            background: Theme.subtle-bg;
+
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 2px;
+                for item[idx] in [
+                    @image-url("icons/folder.svg"),
+                    @image-url("icons/git.svg"),
+                    @image-url("icons/bookmark.svg"),
+                    @image-url("icons/search.svg"),
+                    @image-url("icons/alert.svg"),
+                    @image-url("icons/flask.svg"),
+                    @image-url("icons/bug.svg"),
+                    @image-url("icons/chart.svg"),
+                ]: Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 6px;
+                    background: root.active-tab == idx ? Theme.elevated-bg : transparent;
+                    animate background { duration: 150ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    Image {
+                        source: item;
+                        width: 13px;
+                        height: 13px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        colorize: root.active-tab == idx ? Theme.accent : Theme.text-secondary;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.active-tab = idx;
+                            root.nav-tab-changed(idx);
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB 0: VS Code-Style Explorer Header Bar
+        if root.active-tab == 0: HorizontalLayout {
+            height: 26px;
+            spacing: 4px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 26px;
+                border-radius: 6px;
+                background: root-hdr-ta.has-hover ? Theme.subtle-bg : transparent;
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    spacing: 4px;
+                    Image {
+                        source: @image-url("icons/chevron-right.svg");
+                        width: 10px;
+                        height: 10px;
+                        y: (parent.height - self.height) / 2;
+                        transform-rotation: 90deg;
+                        colorize: Theme.text-secondary;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.project-title;
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        letter-spacing: 0.4px;
+                        color: root.selected-node-path == "" ? Theme.accent : Theme.text-secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                root-hdr-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.selected-node-path = ""; }
+                }
+            }
+
+            // 4 Compact VS Code Explorer Action Icons + Ignored Toggle
+            for act in [
+                { id: 0, tip: "+F", icon: @image-url("icons/file.svg"), active: false },
+                { id: 1, tip: "+D", icon: @image-url("icons/folder-plus.svg"), active: false },
+                { id: 2, tip: "Imp", icon: @image-url("icons/folder-open.svg"), active: false },
+                { id: 3, tip: "Col", icon: @image-url("icons/chevron-right.svg"), active: false },
+            ]: Rectangle {
+                width: 22px;
+                height: 22px;
+                y: 2px;
+                border-radius: 6px;
+                background: act-ta.has-hover ? Theme.subtle-bg : transparent;
+                Image {
+                    source: act.icon;
+                    width: 12px;
+                    height: 12px;
+                    x: 5px;
+                    y: 5px;
+                    colorize: act-ta.has-hover ? Theme.accent : Theme.text-secondary;
+                }
+                act-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if act.id == 0 { root.new-file-clicked(); }
+                        else if act.id == 1 { root.new-folder-clicked(); }
+                        else if act.id == 2 { root.import-into-folder-clicked(); }
+                        else { root.collapse-all-clicked(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                y: 2px;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: root.show-ignored-files ? Theme.accent : transparent;
+                background: root.show-ignored-files ? Theme.accent-soft : (ig-ta.has-hover ? Theme.subtle-bg : transparent);
+                Text {
+                    text: ".*";
+                    font-size: 10px;
+                    font-weight: 700;
+                    color: root.show-ignored-files ? Theme.accent : Theme.text-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ig-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-ignored-clicked(); }
+                }
+            }
+        }
+
+        // Inline Create / Rename Bar
+        if root.active-tab == 0 && root.inline-mode != 0: Rectangle {
+            height: 30px;
+            border-radius: 8px;
+            border-width: 1.5px;
+            border-color: Theme.accent;
+            background: Theme.elevated-bg;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 4px;
+                spacing: 4px;
+                TextInput {
+                    horizontal-stretch: 1;
+                    text <=> root.inline-text;
+                    font-size: 11.5px;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accepted => { root.inline-submitted(root.inline-mode, self.text); }
+                }
+                Rectangle {
+                    width: 26px; height: 22px; y: 4px; border-radius: 5px; background: Theme.accent;
+                    Text { text: "OK"; font-size: 9.5px; font-weight: 700; color: Theme.accent-text; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.inline-submitted(root.inline-mode, root.inline-text); } }
+                }
+                Rectangle {
+                    width: 20px; height: 22px; y: 4px; border-radius: 5px; background: Theme.subtle-bg;
+                    Text { text: "×"; font-size: 11px; color: Theme.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.inline-mode = 0; } }
+                }
+            }
+        }
+
+        // TAB 0: Collapsible Lazy Project File Tree with Rotating Chevrons, DnD & Right-Click
+        if root.active-tab == 0: ListView {
+            vertical-stretch: 1;
+            for entry[idx] in root.files: Rectangle {
+                height: 27px;
+                border-radius: 7px;
+                border-width: entry.path == root.selected-node-path ? 1px : 0px;
+                border-color: Theme.accent;
+                background: entry.path == root.active-file-path
+                    ? Theme.accent-soft
+                    : (row-ta.has-hover ? Theme.subtle-bg : transparent);
+
+                // Subtle vertical indent guide line for nested levels
+                if entry.depth > 0: Rectangle {
+                    x: 8px + (entry.depth - 1) * 14px + 5px;
+                    y: 2px;
+                    width: 1px;
+                    height: parent.height - 4px;
+                    background: Theme.border-color;
+                    opacity: 0.45;
+                }
+
+                HorizontalLayout {
+                    padding-left: 6px + entry.depth * 14px;
+                    padding-right: 8px;
+                    spacing: 5px;
+
+                    if entry.is-dir: Image {
+                        source: @image-url("icons/chevron-right.svg");
+                        width: 11px;
+                        height: 11px;
+                        y: (parent.height - self.height) / 2;
+                        transform-rotation: entry.expanded ? 90deg : 0deg;
+                        animate transform-rotation { duration: 120ms; }
+                        colorize: Theme.text-muted;
+                    }
+                    if !entry.is-dir: Rectangle {
+                        width: 11px;
+                        height: 11px;
+                    }
+
+                    FileTypeIcon {
+                        kind: entry.kind;
+                        expanded: entry.expanded;
+                        width: 15px;
+                        height: 15px;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: entry.name;
+                        font-size: 12px;
+                        font-weight: entry.path == root.active-file-path ? 600 : (entry.is-dir ? 500 : 400);
+                        color: entry.path == root.active-file-path ? Theme.accent : Theme.text-primary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                row-ta := TouchArea {
+                    mouse-cursor: self.pressed && Math.abs(self.mouse-y - self.pressed-y) > 10px ? grabbing : pointer;
+                    pointer-event(ev) => {
+                        if ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down {
+                            root.selected-node-path = entry.path;
+                            root.file-context-menu-requested(
+                                entry.path,
+                                entry.name,
+                                entry.is-dir,
+                                self.absolute-position.x + self.mouse-x,
+                                self.absolute-position.y + self.mouse-y
+                            );
+                        } else if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                            if Math.abs(self.mouse-y - self.pressed-y) > 14px {
+                                root.drag-move-by-index(idx, idx + Math.round((self.mouse-y - self.pressed-y) / 27px));
+                            }
+                        }
+                    }
+                    clicked => {
+                        root.selected-node-path = entry.path;
+                        if entry.is-dir {
+                            root.folder-toggled(entry.path);
+                        } else {
+                            root.file-clicked(entry.path);
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.active-tab == 0: Rectangle {
+            height: 30px;
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: Theme.border-color;
+            background: Theme.elevated-bg;
+
+            HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 9px;
+                spacing: 6px;
+
+                Image {
+                    source: @image-url("icons/search.svg");
+                    width: 13px;
+                    height: 13px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-muted;
+                }
+
+                TextInput {
+                    horizontal-stretch: 1;
+                    text <=> root.filter-text;
+                    font-size: 12px;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                    single-line: true;
+                    edited => { root.filter-changed(self.text); }
+                }
+            }
+        }
+
+        // TAB 1: SOURCE CONTROL (GIT & GITHUB MANAGER)
+        if root.active-tab == 1: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 7px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 5px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 26px;
+                    border-radius: 8px;
+                    background: Theme.elevated-bg;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 5px;
+                        Image { source: @image-url("icons/git.svg"); width: 12px; height: 12px; y: (parent.height - self.height) / 2; colorize: Theme.accent; }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.git-is-repo ? (root.git-branch + "  ↑" + root.git-ahead + " ↓" + root.git-behind) : "No Git Repo";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+                PillButton { label: "↻"; clicked => { root.git-refresh-clicked(); } }
+            }
+
+            if !root.git-is-repo: HorizontalLayout {
+                spacing: 5px;
+                PillButton { horizontal-stretch: 1; label: "Init Repo"; primary: true; clicked => { root.git-init-clicked(); } }
+                PillButton { horizontal-stretch: 1; label: "Publish GitHub"; clicked => { root.git-publish-clicked(); } }
+            }
+
+            // GitHub URL Clone / Link Remote
+            Rectangle {
+                height: 28px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.border-color;
+                background: Theme.elevated-bg;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    TextInput {
+                        text <=> root.git-remote-url;
+                        font-size: 11px;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                        single-line: true;
+                    }
+                    if root.git-remote-url == "": Text {
+                        text: root.git-remote-origin == "" ? "GitHub URL (clone/remote)..." : root.git-remote-origin;
+                        font-size: 10.5px;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 5px;
+                PillButton { horizontal-stretch: 1; label: "Clone"; clicked => { root.git-clone-clicked(root.git-remote-url); } }
+                PillButton { horizontal-stretch: 1; label: "Link Remote"; clicked => { root.git-link-remote-clicked(root.git-remote-url); } }
+            }
+
+            // Branch Switcher
+            if root.git-is-repo: HorizontalLayout {
+                spacing: 5px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.border-color;
+                    background: Theme.elevated-bg;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        TextInput {
+                            text <=> root.git-branch-input;
+                            font-size: 11px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                            single-line: true;
+                        }
+                        if root.git-branch-input == "": Text {
+                            text: "Branch (e.g. dev)...";
+                            font-size: 10.5px;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                PillButton { label: "+Branch"; clicked => { root.git-switch-branch-clicked(root.git-branch-input); } }
+            }
+
+            // Commit Message + Commit / Push / Pull / Sync
+            if root.git-is-repo: Rectangle {
+                height: 44px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Theme.border-color;
+                background: Theme.elevated-bg;
+                HorizontalLayout {
+                    padding: 7px;
+                    TextInput {
+                        text <=> root.git-commit-msg;
+                        font-size: 11px;
+                        color: Theme.text-primary;
+                        single-line: false;
+                        wrap: word-wrap;
+                    }
+                    if root.git-commit-msg == "": Text {
+                        text: "Commit message...";
+                        font-size: 10.5px;
+                        color: Theme.text-muted;
+                    }
+                }
+            }
+
+            if root.git-is-repo: HorizontalLayout {
+                spacing: 5px;
+                PillButton { horizontal-stretch: 1.3; label: "✓ Commit"; primary: true; clicked => { root.git-commit-clicked(root.git-commit-msg); } }
+                PillButton { horizontal-stretch: 0.9; label: "↻ Sync"; clicked => { root.git-sync-clicked(); } }
+            }
+
+            if root.git-is-repo: HorizontalLayout {
+                spacing: 5px;
+                PillButton { horizontal-stretch: 1; label: "↑ Push"; clicked => { root.git-push-clicked(); } }
+                PillButton { horizontal-stretch: 1; label: "↓ Pull"; clicked => { root.git-pull-clicked(); } }
+            }
+
+            // Changes List
+            ListView {
+                vertical-stretch: 1;
+                for ch in root.git-changes: Rectangle {
+                    height: 28px;
+                    border-radius: 7px;
+                    background: ch-ta.has-hover ? Theme.subtle-bg : transparent;
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 4px;
+                        spacing: 5px;
+
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            y: 5px;
+                            border-radius: 5px;
+                            background: ch.status-kind == 1 ? Theme.success-soft : (ch.status-kind == 2 ? Theme.error-soft : Theme.warning-soft);
+                            Text {
+                                text: ch.code;
+                                font-size: 10px;
+                                font-weight: 700;
+                                color: ch.status-kind == 1 ? Theme.success : (ch.status-kind == 2 ? Theme.error : Theme.warning);
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: ch.file-name;
+                            font-size: 11.5px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if ch-ta.has-hover || ch.staged: HorizontalLayout {
+                            spacing: 2px;
+                            Rectangle {
+                                width: 20px; height: 20px; y: 4px; border-radius: 5px;
+                                background: st-ta.has-hover ? Theme.accent-soft : Theme.elevated-bg;
+                                Text { text: ch.staged ? "−" : "+"; font-size: 11px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                                st-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        if ch.staged { root.git-unstage-clicked(ch.rel-path); }
+                                        else { root.git-stage-clicked(ch.rel-path); }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: 20px; height: 20px; y: 4px; border-radius: 5px;
+                                background: dis-ta.has-hover ? Theme.error-soft : Theme.elevated-bg;
+                                Text { text: "↺"; font-size: 10px; font-weight: 700; color: Theme.error; horizontal-alignment: center; vertical-alignment: center; }
+                                dis-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.git-discard-clicked(ch.rel-path); }
+                                }
+                            }
+                        }
+                    }
+
+                    ch-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.git-file-diff-clicked(ch.rel-path); }
+                    }
+                }
+            }
+
+            Text {
+                text: "gh: " + root.git-gh-user + " • " + root.git-status-msg;
+                font-size: 10px;
+                color: Theme.text-muted;
+                overflow: elide;
+            }
+        }
+
+        // TAB 2: BOOKMARKS
+        if root.active-tab == 2: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 7px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text { horizontal-stretch: 1; text: "Bookmarks"; font-size: 12px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+                PillButton { label: "+ Bookmark"; primary: true; clicked => { root.add-bookmark-clicked(); } }
+            }
+
+            ListView {
+                vertical-stretch: 1;
+                for bm[idx] in root.bookmarks: Rectangle {
+                    height: 30px;
+                    border-radius: 7px;
+                    background: bm-ta.has-hover ? Theme.subtle-bg : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 6px;
+                        spacing: 6px;
+                        Text { horizontal-stretch: 1; text: bm.label + ":" + bm.line-no; font-size: 11.5px; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
+                        Rectangle {
+                            width: 18px; height: 18px; y: 6px; border-radius: 9px;
+                            background: rm-ta.has-hover ? Theme.error-soft : transparent;
+                            Text { text: "×"; font-size: 11px; color: Theme.text-muted; horizontal-alignment: center; vertical-alignment: center; }
+                            rm-ta := TouchArea { mouse-cursor: pointer; clicked => { root.remove-bookmark-clicked(idx); } }
+                        }
+                    }
+                    bm-ta := TouchArea { mouse-cursor: pointer; clicked => { root.file-clicked(bm.file-path); } }
+                }
+            }
+        }
+
+        // TAB 3: PROJECT-WIDE FIND & REPLACE
+        if root.active-tab == 3: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 6px;
+            alignment: start;
+
+            Rectangle {
+                height: 28px; border-radius: 8px; border-width: 1px; border-color: Theme.border-color; background: Theme.elevated-bg;
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px;
+                    TextInput {
+                        text <=> root.search-query; font-size: 11.5px; color: Theme.text-primary; vertical-alignment: center; single-line: true;
+                        accepted => { root.search-submitted(self.text); }
+                    }
+                    if root.search-query == "": Text { text: "Find in project..."; font-size: 10.5px; color: Theme.text-muted; vertical-alignment: center; }
+                }
+            }
+            Rectangle {
+                height: 28px; border-radius: 8px; border-width: 1px; border-color: Theme.border-color; background: Theme.elevated-bg;
+                HorizontalLayout {
+                    padding-left: 8px; padding-right: 8px;
+                    TextInput { text <=> root.replace-query; font-size: 11.5px; color: Theme.text-primary; vertical-alignment: center; single-line: true; }
+                    if root.replace-query == "": Text { text: "Replace with..."; font-size: 10.5px; color: Theme.text-muted; vertical-alignment: center; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                PillButton { horizontal-stretch: 1; label: "Find"; primary: true; clicked => { root.search-submitted(root.search-query); } }
+                PillButton { horizontal-stretch: 1; label: "Replace All"; clicked => { root.replace-all-clicked(root.search-query, root.replace-query); } }
+            }
+            ListView {
+                vertical-stretch: 1;
+                for sr in root.search-results: Rectangle {
+                    height: 38px; border-radius: 7px;
+                    background: sr-ta.has-hover ? Theme.subtle-bg : transparent;
+                    VerticalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 1px; alignment: center;
+                        Text { text: sr.file-name + ":" + sr.line-no; font-size: 11px; font-weight: 600; color: Theme.accent; overflow: elide; }
+                        Text { text: sr.preview; font-size: 10.5px; color: Theme.text-secondary; overflow: elide; }
+                    }
+                    sr-ta := TouchArea { mouse-cursor: pointer; clicked => { root.file-clicked(sr.file-path); } }
+                }
+            }
+        }
+
+        // TAB 4: COMPILER ISSUES
+        if root.active-tab == 4: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 7px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text { horizontal-stretch: 1; text: root.error-count + " Err • " + root.warning-count + " Warn"; font-size: 11.5px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+                PillButton { label: "Scan"; primary: true; clicked => { root.scan-issues-clicked(); } }
+            }
+            ListView {
+                vertical-stretch: 1;
+                for iss in root.issues: Rectangle {
+                    height: 42px; border-radius: 7px;
+                    background: iss-ta.has-hover ? Theme.subtle-bg : Theme.elevated-bg;
+                    VerticalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 2px; alignment: center;
+                        Text { text: iss.file-name + ":" + iss.line-no; font-size: 10.5px; font-weight: 700; color: iss.is-error ? Theme.error : Theme.warning; overflow: elide; }
+                        Text { text: iss.message; font-size: 10.5px; color: Theme.text-secondary; overflow: elide; }
+                    }
+                    iss-ta := TouchArea { mouse-cursor: pointer; clicked => { root.file-clicked(iss.file-path); } }
+                }
+            }
+        }
+
+        // TAB 5: SWIFT TEST RUNNER
+        if root.active-tab == 5: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 7px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text { horizontal-stretch: 1; text: "Swift Test Runner"; font-size: 12px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+                PillButton { label: root.is-testing ? "Running..." : "Run Tests"; primary: true; clicked => { root.run-tests-clicked(); } }
+            }
+            ListView {
+                vertical-stretch: 1;
+                for tc in root.test-cases: Rectangle {
+                    height: 30px; border-radius: 7px; background: Theme.elevated-bg;
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 6px;
+                        Text { text: tc.passed ? "✓" : "✗"; font-size: 12px; font-weight: 700; color: tc.passed ? Theme.success : Theme.error; vertical-alignment: center; }
+                        Text { horizontal-stretch: 1; text: tc.name; font-size: 11px; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
+                        Text { text: tc.duration; font-size: 10px; color: Theme.text-muted; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+
+        // TAB 6: LIVE RUNTIME METRICS
+        if root.active-tab == 6: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 7px;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text { horizontal-stretch: 1; text: "Runtime Metrics"; font-size: 12px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; }
+                PillButton { label: "Refresh"; clicked => { root.refresh-metrics-clicked(); } }
+            }
+            for card in [
+                { title: "AGENT-SIM ENGINE", val: root.metric-agent-sim },
+                { title: "XTOOL BUILDER", val: root.metric-xtool },
+                { title: "SYSTEM MEMORY", val: root.metric-ram },
+                { title: "ACTIVE DEVICE", val: root.metric-device },
+            ]: Rectangle {
+                height: 48px; border-radius: 9px; border-width: 1px; border-color: Theme.border-color; background: Theme.elevated-bg;
+                VerticalLayout {
+                    padding: 8px; spacing: 2px; alignment: center;
+                    Text { text: card.title; font-size: 9.5px; font-weight: 700; color: Theme.text-muted; }
+                    Text { text: card.val; font-size: 12px; font-weight: 600; color: Theme.text-primary; overflow: elide; }
+                }
+            }
+        }
+
+        // TAB 7: BUILD & DEPLOYMENT HISTORY
+        if root.active-tab == 7: VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 7px;
+            alignment: start;
+
+            Text { text: "Build & Deploy History"; font-size: 12px; font-weight: 700; color: Theme.text-primary; }
+            ListView {
+                vertical-stretch: 1;
+                for bh in root.build-history: Rectangle {
+                    height: 44px; border-radius: 8px; border-width: 1px; border-color: Theme.border-color; background: Theme.elevated-bg;
+                    VerticalLayout {
+                        padding-left: 8px; padding-right: 8px; spacing: 2px; alignment: center;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text { horizontal-stretch: 1; text: bh.target; font-size: 11px; font-weight: 600; color: Theme.text-primary; overflow: elide; }
+                            Text { text: bh.success ? "Success" : "Failed"; font-size: 10px; font-weight: 700; color: bh.success ? Theme.success : Theme.error; }
+                        }
+                        Text { text: bh.timestamp + " • " + bh.duration; font-size: 10px; color: Theme.text-muted; }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,158 @@
+export global Theme {
+    in-out property <int> theme-preset: 0; // 0=Daylight, 1=Obsidian, 2=Midnight OLED
+    in-out property <int> accent-index: 0; // 0=Cobalt, 1=Cyan, 2=Violet, 3=Emerald, 4=Coral
+    in-out property <float> glass-opacity: 0.94;
+    in-out property <int> icon-pack: 0;
+    in-out property <int> editor-font-size: 13;
+    in-out property <int> tab-size: 4;
+    in-out property <float> beam-progress: 0.0;
+
+    // Roblox Studio-style customizable Swift syntax colors
+    in-out property <int> syntax-keyword-idx: 0;
+    in-out property <int> syntax-type-idx: 1;
+    in-out property <int> syntax-string-idx: 2;
+    in-out property <int> syntax-func-idx: 3;
+    in-out property <int> syntax-comment-idx: 4;
+
+    out property <bool> dark-mode: theme-preset != 0;
+
+    out property <color> canvas-bg: transparent;
+    out property <color> glass-top: theme-preset == 0 ? #FFFFFFD8 : (theme-preset == 1 ? #191D27D4 : #0B0D12E0);
+    out property <color> glass-bottom: theme-preset == 0 ? #F3F6FAC8 : (theme-preset == 1 ? #11141CD4 : #050608E0);
+    out property <color> elevated-bg: theme-preset == 0 ? #FFFFFF : (theme-preset == 1 ? #1E2330 : #10131A);
+    out property <color> subtle-bg: theme-preset == 0 ? #E4EAF2 : (theme-preset == 1 ? #242A38 : #161A22);
+    out property <color> border-color: theme-preset == 0 ? #CBD5E1 : (theme-preset == 1 ? #2B3345 : #1E2430);
+    out property <color> specular-rim: theme-preset == 0 ? #FFFFFF : #384359;
+    out property <color> text-primary: theme-preset == 0 ? #0F172A : #F1F5F9;
+    out property <color> text-secondary: theme-preset == 0 ? #475569 : #94A3B8;
+    out property <color> text-muted: #64748B;
+
+    out property <color> editor-bg: theme-preset == 0 ? #FFFFFF : (theme-preset == 1 ? #151923 : #090B0F);
+    out property <color> editor-text: theme-preset == 0 ? #0F172A : #F1F5F9;
+    out property <color> popover-bg: theme-preset == 0 ? rgba(252, 252, 254, 0.92) : rgba(28, 30, 36, 0.92);
+
+    in-out property <color> syntax-keyword: syntax-keyword-idx == 0 ? #EC4899 : (syntax-keyword-idx == 1 ? #8B5CF6 : (syntax-keyword-idx == 2 ? #2563EB : #F97316));
+    in-out property <color> syntax-type: syntax-type-idx == 0 ? #0EA5E9 : (syntax-type-idx == 1 ? #14B8A6 : (syntax-type-idx == 2 ? #A855F7 : #EAB308));
+    in-out property <color> syntax-string: syntax-string-idx == 0 ? #EF4444 : (syntax-string-idx == 1 ? #F97316 : (syntax-string-idx == 2 ? #10B981 : #EC4899));
+    in-out property <color> syntax-func: syntax-func-idx == 0 ? #3B82F6 : (syntax-func-idx == 1 ? #06B6D4 : (syntax-func-idx == 2 ? #8B5CF6 : #22C55E));
+    in-out property <color> syntax-comment: syntax-comment-idx == 0 ? #64748B : (syntax-comment-idx == 1 ? #16A34A : #94A3B8);
+
+    out property <color> accent: accent-index == 0
+        ? (dark-mode ? #38BDF8 : #2563EB)
+        : (accent-index == 1 ? #06B6D4 : (accent-index == 2 ? #8B5CF6 : (accent-index == 3 ? #10B981 : #F43F5E)));
+    out property <color> accent-hover: accent-index == 0
+        ? (dark-mode ? #0EA5E9 : #1D4ED8)
+        : (accent-index == 1 ? #0891B2 : (accent-index == 2 ? #7C3AED : (accent-index == 3 ? #059669 : #E11D48)));
+    out property <color> accent-soft: dark-mode ? #16324A : #DBEAFE;
+    out property <color> accent-text: dark-mode ? #09111A : #FFFFFF;
+
+    out property <color> success: dark-mode ? #34D399 : #16A34A;
+    out property <color> success-soft: dark-mode ? #0F3326 : #DCFCE7;
+    out property <color> warning: dark-mode ? #FBBF24 : #D97706;
+    out property <color> warning-soft: dark-mode ? #382A12 : #FEF3C7;
+    out property <color> error: dark-mode ? #F87171 : #DC2626;
+    out property <color> error-soft: dark-mode ? #3A181D : #FEE2E2;
+}
+
+export component GlassPanel inherits Rectangle {
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.border-color;
+    background: @linear-gradient(160deg, Theme.glass-top 0%, Theme.glass-bottom 100%);
+    opacity: Theme.glass-opacity;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.dark-mode ? #00000060 : #0F172A18;
+
+    animate border-color { duration: 180ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 13px;
+        border-width: 1px;
+        border-color: Theme.specular-rim;
+        opacity: Theme.dark-mode ? 0.35 : 0.75;
+    }
+}
+
+export component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <bool> active: false;
+    in property <bool> primary: false;
+    callback clicked;
+
+    height: 28px;
+    border-radius: 14px;
+    border-width: primary ? 0px : 1px;
+    border-color: active ? Theme.accent : Theme.border-color;
+    background: primary
+        ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : (active ? Theme.accent-soft : (ta.has-hover ? Theme.subtle-bg : Theme.elevated-bg));
+
+    animate background { duration: 150ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+    animate border-color { duration: 150ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+
+        if has-icon: Image {
+            source: root.icon;
+            width: 13px;
+            height: 13px;
+            y: (parent.height - self.height) / 2;
+            colorize: primary ? Theme.accent-text : (active ? Theme.accent : Theme.text-primary);
+        }
+
+        Text {
+            text: root.label;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: primary ? Theme.accent-text : (active ? Theme.accent : Theme.text-primary);
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <length> size: 28px;
+    callback clicked;
+
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    border-width: 1px;
+    border-color: active ? Theme.accent : Theme.border-color;
+    background: active ? Theme.accent-soft : (ta.has-hover ? Theme.subtle-bg : Theme.elevated-bg);
+
+    animate background { duration: 150ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+    Image {
+        source: root.icon;
+        width: 14px;
+        height: 14px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: active ? Theme.accent : Theme.text-primary;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

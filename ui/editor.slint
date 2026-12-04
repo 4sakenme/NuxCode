@@ -1,0 +1,647 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, GlassPanel, PillButton } from "theme.slint";
+import { FileTypeIcon } from "file_icon.slint";
+
+export struct EditorTab {
+    name: string,
+    path: string,
+    dirty: bool,
+    kind: int,
+}
+
+export struct BreadcrumbSegment {
+    label: string,
+    dir-path: string,
+}
+
+export struct SiblingEntry {
+    name: string,
+    path: string,
+    is-dir: bool,
+    kind: int,
+}
+
+export struct CompletionEntry {
+    kind: string,
+    label: string,
+    detail: string,
+    insert-suffix: string,
+}
+
+export component EditorPane inherits GlassPanel {
+    in property <[EditorTab]> tabs;
+    in property <string> active-file-path;
+    in property <string> jump-path: "HelloWorldMacStudio > Sources > ContentView.swift";
+    in property <[BreadcrumbSegment]> breadcrumb-segments;
+    in-out property <bool> sibling-picker-open: false;
+    in property <length> sibling-picker-x: 10px;
+    in property <[SiblingEntry]> sibling-entries;
+    in-out property <string> code-text;
+    in property <string> line-numbers: "1";
+    in property <string> layer-plain;
+    in property <string> layer-keywords;
+    in property <string> layer-types;
+    in property <string> layer-strings;
+    in property <string> layer-funcs;
+    in property <string> layer-comments;
+    in property <int> error-count: 0;
+    in property <int> warning-count: 0;
+    in property <string> ghost-suffix: "";
+    in property <[CompletionEntry]> completions;
+    in-out property <bool> completion-open: false;
+    in-out property <int> completion-selected: 0;
+    in property <int> inline-diag-line: 0;
+    in property <int> inline-diag-line-len: 0;
+    in property <int> inline-diag-col-start: 0;
+    in property <int> inline-diag-col-len: 0;
+    in property <string> inline-diag-message: "";
+    in property <bool> inline-diag-is-error: true;
+    in property <string> inline-diag-fix-label: "";
+    in property <int> focus-seq: 0;
+    in property <int> focus-offset: -1;
+    changed focus-seq => {
+        code-input.focus();
+        if (root.focus-offset >= 0) {
+            code-input.set-selection-offsets(root.focus-offset, root.focus-offset);
+        }
+    }
+    private property <length> caret-x: 0px;
+    private property <length> caret-y: 0px;
+
+    callback tab-clicked(string);
+    callback tab-closed(string);
+    callback code-edited(string, int);
+    callback save-clicked;
+    callback breadcrumb-clicked(string, length);
+    callback sibling-picked(string);
+    callback completion-accepted(int, int);
+    callback inline-fix-clicked;
+    callback editor-shortcut(string, int);
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        // Open File Tabs
+        HorizontalLayout {
+            height: 28px;
+            spacing: 4px;
+            alignment: start;
+
+            for tab in root.tabs: Rectangle {
+                height: 28px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: tab.path == root.active-file-path ? Theme.border-color : transparent;
+                background: tab.path == root.active-file-path ? Theme.elevated-bg : Theme.subtle-bg;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+
+                    FileTypeIcon {
+                        kind: tab.kind;
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    if tab.dirty: Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 3px;
+                        background: Theme.accent;
+                    }
+
+                    Text {
+                        text: tab.name;
+                        font-size: 11.5px;
+                        font-weight: tab.path == root.active-file-path ? 600 : 400;
+                        color: tab.path == root.active-file-path ? Theme.text-primary : Theme.text-secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Rectangle {
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 8px;
+                        background: close-ta.has-hover ? Theme.error-soft : transparent;
+                        Image {
+                            source: @image-url("icons/close.svg");
+                            width: 10px;
+                            height: 10px;
+                            x: 3px;
+                            y: 3px;
+                            colorize: close-ta.has-hover ? Theme.error : Theme.text-muted;
+                        }
+                        close-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.tab-closed(tab.path); }
+                        }
+                    }
+                }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.tab-clicked(tab.path); }
+                }
+            }
+        }
+
+        // Jump Bar + Syntax Legend Swatches + Diagnostics
+        Rectangle {
+            height: 30px;
+            border-radius: 9px;
+            background: Theme.subtle-bg;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    alignment: start;
+
+                    if root.breadcrumb-segments.length == 0: Text {
+                        text: root.jump-path;
+                        font-size: 11.5px;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    for seg[idx] in root.breadcrumb-segments: HorizontalLayout {
+                        spacing: 2px;
+                        if idx > 0: Text {
+                            text: "›";
+                            font-size: 12px;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            height: 22px;
+                            y: 4px;
+                            border-radius: 6px;
+                            background: seg-ta.has-hover ? Theme.elevated-bg : transparent;
+                            animate background { duration: 120ms; }
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                Text {
+                                    text: seg.label;
+                                    font-size: 11.5px;
+                                    font-weight: idx == root.breadcrumb-segments.length - 1 ? 600 : 400;
+                                    color: seg-ta.has-hover || idx == root.breadcrumb-segments.length - 1 ? Theme.text-primary : Theme.text-secondary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            seg-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.breadcrumb-clicked(seg.dir-path, 12px + idx * 96px);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Active Roblox-Studio-style syntax color dots
+                HorizontalLayout {
+                    spacing: 4px;
+                    padding-top: 11px;
+                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.syntax-keyword; }
+                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.syntax-type; }
+                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.syntax-string; }
+                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.syntax-func; }
+                }
+
+                Rectangle {
+                    height: 20px;
+                    y: 5px;
+                    border-radius: 10px;
+                    background: Theme.error-soft;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text { text: root.error-count + " Err"; font-size: 10.5px; font-weight: 600; color: Theme.error; vertical-alignment: center; }
+                    }
+                }
+
+                Rectangle {
+                    height: 20px;
+                    y: 5px;
+                    border-radius: 10px;
+                    background: Theme.warning-soft;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text { text: root.warning-count + " Warn"; font-size: 10.5px; font-weight: 600; color: Theme.warning; vertical-alignment: center; }
+                    }
+                }
+
+                PillButton { y: 1px; min-width: 58px; horizontal-stretch: 0; label: "Save"; clicked => { root.save-clicked(); } }
+            }
+        }
+
+        // Line-Numbered Syntax-Highlighted Swift Editor
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border-color;
+            background: Theme.editor-bg;
+
+            ScrollView {
+                width: 100%;
+                height: 100%;
+
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 12px;
+                    alignment: start;
+
+                    // Dynamic Line Numbers Gutter (Single multi-line Text = exact Parley line height)
+                    Text {
+                        width: 30px;
+                        text: root.line-numbers;
+                        font-family: "JetBrainsMono Nerd Font";
+                        font-size: Theme.editor-font-size * 1px;
+                        letter-spacing: 0px;
+                        color: Theme.text-muted;
+                        horizontal-alignment: right;
+                    }
+
+                    // Stacked 0.00px-Drift Syntax-Highlighted Layers + Transparent TextInput Overlay
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 640px;
+
+                        Text {
+                            x: 0px; y: 0px; width: 100%; height: 100%;
+                            text: root.layer-plain;
+                            font-family: "JetBrainsMono Nerd Font";
+                            font-size: Theme.editor-font-size * 1px;
+                            letter-spacing: 0px;
+                            color: Theme.editor-text;
+                            wrap: no-wrap;
+                        }
+                        Text {
+                            x: 0px; y: 0px; width: 100%; height: 100%;
+                            text: root.layer-keywords;
+                            font-family: "JetBrainsMono Nerd Font";
+                            font-size: Theme.editor-font-size * 1px;
+                            letter-spacing: 0px;
+                            color: Theme.syntax-keyword;
+                            wrap: no-wrap;
+                        }
+                        Text {
+                            x: 0px; y: 0px; width: 100%; height: 100%;
+                            text: root.layer-types;
+                            font-family: "JetBrainsMono Nerd Font";
+                            font-size: Theme.editor-font-size * 1px;
+                            letter-spacing: 0px;
+                            color: Theme.syntax-type;
+                            wrap: no-wrap;
+                        }
+                        Text {
+                            x: 0px; y: 0px; width: 100%; height: 100%;
+                            text: root.layer-strings;
+                            font-family: "JetBrainsMono Nerd Font";
+                            font-size: Theme.editor-font-size * 1px;
+                            letter-spacing: 0px;
+                            color: Theme.syntax-string;
+                            wrap: no-wrap;
+                        }
+                        Text {
+                            x: 0px; y: 0px; width: 100%; height: 100%;
+                            text: root.layer-funcs;
+                            font-family: "JetBrainsMono Nerd Font";
+                            font-size: Theme.editor-font-size * 1px;
+                            letter-spacing: 0px;
+                            color: Theme.syntax-func;
+                            wrap: no-wrap;
+                        }
+                        Text {
+                            x: 0px; y: 0px; width: 100%; height: 100%;
+                            text: root.layer-comments;
+                            font-family: "JetBrainsMono Nerd Font";
+                            font-size: Theme.editor-font-size * 1px;
+                            letter-spacing: 0px;
+                            color: Theme.syntax-comment;
+                            wrap: no-wrap;
+                        }
+
+                        // Inline Grey Ghost Text Suggestion
+                        if root.ghost-suffix != "" && code-input.has-focus: Text {
+                            x: root.caret-x + 2px;
+                            y: root.caret-y;
+                            text: root.ghost-suffix;
+                            font-family: "JetBrainsMono Nerd Font";
+                            font-size: Theme.editor-font-size * 1px;
+                            letter-spacing: 0px;
+                            color: #8E8E938C;
+                        }
+
+                        // Visible Caret Indicator
+                        Rectangle {
+                            x: root.caret-x;
+                            y: root.caret-y;
+                            width: 2px;
+                            height: (Theme.editor-font-size + 3) * 1px;
+                            background: Theme.accent;
+                            visible: code-input.has-focus;
+                        }
+
+                        // Red Underline under offending token
+                        if root.inline-diag-line > 0 && root.inline-diag-col-len > 0: Rectangle {
+                            x: root.inline-diag-col-start * (Theme.editor-font-size * 0.62 * 1px);
+                            y: (root.inline-diag-line - 1) * (Theme.editor-font-size * 1.35 * 1px) + (Theme.editor-font-size + 2) * 1px;
+                            width: Math.max(16px, root.inline-diag-col-len * (Theme.editor-font-size * 0.62 * 1px));
+                            height: 2px;
+                            border-radius: 1px;
+                            background: #EF4444;
+                        }
+
+                        FocusScope {
+                            x: 0px;
+                            y: 0px;
+                            width: 100%;
+                            height: 100%;
+                            capture-key-pressed(event) => {
+                                // Standard VS Code Keyboard Shortcuts
+                                if (event.modifiers.control && !event.modifiers.alt) {
+                                    if (!event.modifiers.shift && (event.text == "s" || event.text == "S")) {
+                                        root.save-clicked();
+                                        return accept;
+                                    }
+                                    if (event.text == " ") {
+                                        root.editor-shortcut("trigger-completion", code-input.cursor-position-byte-offset);
+                                        return accept;
+                                    }
+                                    if ((event.modifiers.shift && (event.text == "z" || event.text == "Z"))
+                                        || (!event.modifiers.shift && (event.text == "y" || event.text == "Y"))) {
+                                        root.editor-shortcut("redo", code-input.cursor-position-byte-offset);
+                                        return accept;
+                                    }
+                                    if (!event.modifiers.shift && (event.text == "z" || event.text == "Z")) {
+                                        root.editor-shortcut("undo", code-input.cursor-position-byte-offset);
+                                        return accept;
+                                    }
+                                    if (event.text == "/") {
+                                        root.editor-shortcut("toggle-comment", code-input.cursor-position-byte-offset);
+                                        return accept;
+                                    }
+                                    if (event.text == "d" || event.text == "D") {
+                                        root.editor-shortcut("duplicate-line", code-input.cursor-position-byte-offset);
+                                        return accept;
+                                    }
+                                    if (!event.modifiers.shift && (event.text == "x" || event.text == "X") && !code-input.has-selection) {
+                                        root.editor-shortcut("cut-line", code-input.cursor-position-byte-offset);
+                                        return accept;
+                                    }
+                                    if (!event.modifiers.shift && (event.text == "c" || event.text == "C") && !code-input.has-selection) {
+                                        root.editor-shortcut("copy-line", code-input.cursor-position-byte-offset);
+                                        return accept;
+                                    }
+                                }
+                                if (event.modifiers.alt && !event.modifiers.control) {
+                                    if (event.text == Key.UpArrow) {
+                                        root.editor-shortcut("move-line-up", code-input.cursor-position-byte-offset);
+                                        return accept;
+                                    }
+                                    if (event.text == Key.DownArrow) {
+                                        root.editor-shortcut("move-line-down", code-input.cursor-position-byte-offset);
+                                        return accept;
+                                    }
+                                }
+
+                                if (root.completion-open && root.completions.length > 0) {
+                                    if (event.text == Key.DownArrow) {
+                                        root.completion-selected = Math.min(root.completions.length - 1, root.completion-selected + 1);
+                                        return accept;
+                                    }
+                                    if (event.text == Key.UpArrow) {
+                                        root.completion-selected = Math.max(0, root.completion-selected - 1);
+                                        return accept;
+                                    }
+                                    if (event.text == Key.Tab || event.text == Key.Return) {
+                                        root.completion-accepted(root.completion-selected, code-input.cursor-position-byte-offset);
+                                        code-input.focus();
+                                        return accept;
+                                    }
+                                    if (event.text == Key.Escape) {
+                                        root.completion-open = false;
+                                        code-input.focus();
+                                        return accept;
+                                    }
+                                } else if (root.ghost-suffix != "" && event.text == Key.Tab) {
+                                    root.completion-accepted(0, code-input.cursor-position-byte-offset);
+                                    code-input.focus();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+
+                            code-input := TextInput {
+                                x: 0px;
+                                y: 0px;
+                                width: 100%;
+                                height: 100%;
+                                font-family: "JetBrainsMono Nerd Font";
+                                font-size: Theme.editor-font-size * 1px;
+                                letter-spacing: 0px;
+                                color: transparent;
+                                selection-background-color: #007AFF66;
+                                selection-foreground-color: transparent;
+                                single-line: false;
+                                wrap: no-wrap;
+                                text <=> root.code-text;
+                                edited => { root.code-edited(self.text, self.cursor-position-byte-offset); }
+                                cursor-position-changed(pt) => {
+                                    root.caret-x = pt.x;
+                                    root.caret-y = pt.y;
+                                }
+                            }
+                        }
+
+                        // Inline Error Lens Diagnostic Pill (above TextInput in z-order at end of offending line)
+                        if root.inline-diag-line > 0: Rectangle {
+                            x: Math.max(40px, root.inline-diag-line-len * (Theme.editor-font-size * 0.64 * 1px) + 24px);
+                            y: (root.inline-diag-line - 1) * (Theme.editor-font-size * 1.35 * 1px);
+                            height: 22px;
+                            border-radius: 6px;
+                            background: root.inline-diag-is-error ? Theme.error-soft : Theme.warning-soft;
+                            border-width: 1px;
+                            border-color: root.inline-diag-is-error ? #EF444455 : #F59E0B55;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 6px;
+                                spacing: 6px;
+                                Text {
+                                    text: "● " + root.inline-diag-message;
+                                    font-size: 11px;
+                                    font-weight: 500;
+                                    color: root.inline-diag-is-error ? Theme.error : Theme.warning;
+                                    vertical-alignment: center;
+                                }
+                                if root.inline-diag-fix-label != "": Rectangle {
+                                    height: 16px;
+                                    y: 3px;
+                                    border-radius: 4px;
+                                    background: fix-ta.has-hover ? Theme.accent : Theme.elevated-bg;
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        Text {
+                                            text: root.inline-diag-fix-label;
+                                            font-size: 10px;
+                                            font-weight: 600;
+                                            color: fix-ta.has-hover ? #FFFFFF : Theme.accent;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    fix-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.inline-fix-clicked();
+                                            code-input.focus();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // LSP Autocomplete Dropdown Card
+                        if root.completion-open && root.completions.length > 0: Rectangle {
+                            x: Math.min(parent.width - self.width - 8px, root.caret-x + 4px);
+                            y: root.caret-y + (Theme.editor-font-size + 8) * 1px;
+                            width: 340px;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: Theme.border-color;
+                            background: Theme.popover-bg;
+                            drop-shadow-blur: 16px;
+                            drop-shadow-offset-y: 6px;
+                            drop-shadow-color: #00000033;
+
+                            VerticalLayout {
+                                padding: 4px;
+                                spacing: 2px;
+                                for item[idx] in root.completions: Rectangle {
+                                    height: 26px;
+                                    border-radius: 6px;
+                                    background: idx == root.completion-selected || comp-ta.has-hover ? Theme.accent-soft : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        Rectangle {
+                                            width: 40px;
+                                            height: 16px;
+                                            y: 5px;
+                                            border-radius: 4px;
+                                            background: Theme.elevated-bg;
+                                            Text {
+                                                text: item.kind;
+                                                font-size: 9.5px;
+                                                font-weight: 700;
+                                                color: Theme.accent;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        Text {
+                                            text: item.label;
+                                            font-family: "JetBrainsMono Nerd Font";
+                                            font-size: 11.5px;
+                                            font-weight: 600;
+                                            color: Theme.text-primary;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: item.detail;
+                                            font-size: 10.5px;
+                                            color: Theme.text-muted;
+                                            horizontal-alignment: right;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    comp-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.completion-accepted(idx, code-input.cursor-position-byte-offset);
+                                            code-input.focus();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Interactive Breadcrumb Sibling Picker Popover
+    if root.sibling-picker-open: Rectangle {
+        x: root.sibling-picker-x;
+        y: 80px;
+        width: 230px;
+        height: Math.min(240px, Math.max(44px, root.sibling-entries.length * 28px + 12px));
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border-color;
+        background: Theme.popover-bg;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000038;
+        z: 30;
+
+        ScrollView {
+            width: 100%;
+            height: 100%;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 2px;
+                for entry in root.sibling-entries: Rectangle {
+                    height: 26px;
+                    border-radius: 6px;
+                    background: sib-ta.has-hover ? Theme.accent-soft : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        FileTypeIcon {
+                            kind: entry.kind;
+                            width: 14px;
+                            height: 14px;
+                            y: 6px;
+                        }
+                        Text {
+                            text: entry.name;
+                            font-size: 11.5px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    sib-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.sibling-picker-open = false;
+                            root.sibling-picked(entry.path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
